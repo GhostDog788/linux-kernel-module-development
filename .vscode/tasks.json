@@ -1,0 +1,57 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "kernelTarget",
+      "type": "pickString",
+      "description": "Ubuntu 24.04 target VM",
+      "options": [
+        "desktop",
+        "server"
+      ],
+      "default": "server"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Kernel: Provision Target",
+      "type": "shell",
+      "command": "./scripts/01-provision-target.sh ${input:kernelTarget}",
+      "problemMatcher": []
+    },
+    {
+      "label": "Kernel: Setup WSL Build",
+      "type": "shell",
+      "command": "./scripts/02-setup-wsl-build.sh ${input:kernelTarget}",
+      "problemMatcher": []
+    },
+    {
+      "label": "Kernel: Build",
+      "type": "shell",
+      "command": "./scripts/03-build-module.sh ${input:kernelTarget}",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Kernel: Deploy Debug",
+      "type": "shell",
+      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget}",
+      "problemMatcher": []
+    },
+    {
+      "label": "Kernel: Deploy Debug server",
+      "type": "shell",
+      "command": "./scripts/04-deploy-debug-vscode.sh server",
+      "problemMatcher": []
+    },
+    {
+      "label": "Kernel: Deploy Debug desktop",
+      "type": "shell",
+      "command": "./scripts/04-deploy-debug-vscode.sh desktop",
+      "problemMatcher": []
+    }
+  ]
+}

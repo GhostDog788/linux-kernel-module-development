@@ -1,0 +1,45 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Kernel: Debug server",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/.kernel-cache/server/vmlinux",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb",
+      "targetArchitecture": "x64",
+      "preLaunchTask": "Kernel: Deploy Debug server",
+      "setupCommands": [
+        {
+          "description": "Attach KGDB and trigger deferred module load",
+          "text": "source ${workspaceFolder}/.gdb/server-kgdb.gdb",
+          "ignoreFailures": false
+        }
+      ],
+      "launchCompleteCommand": "exec-continue",
+      "externalConsole": false
+    },
+    {
+      "name": "Kernel: Debug desktop",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/.kernel-cache/desktop/vmlinux",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb",
+      "targetArchitecture": "x64",
+      "preLaunchTask": "Kernel: Deploy Debug desktop",
+      "setupCommands": [
+        {
+          "description": "Attach KGDB and trigger deferred module load",
+          "text": "source ${workspaceFolder}/.gdb/desktop-kgdb.gdb",
+          "ignoreFailures": false
+        }
+      ],
+      "launchCompleteCommand": "exec-continue",
+      "externalConsole": false
+    }
+  ]
+}

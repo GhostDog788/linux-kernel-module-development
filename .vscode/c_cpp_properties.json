@@ -1,0 +1,131 @@
+{
+  "version": 4,
+  "configurations": [
+    {
+      "name": "Linux kernel module - current",
+      "compilerPath": "/usr/bin/gcc-13",
+      "intelliSenseMode": "linux-gcc-x64",
+      "cStandard": "gnu11",
+      "defines": [
+        "__KERNEL__",
+        "MODULE",
+        "CC_USING_FENTRY",
+        "KBUILD_MODNAME=\"hello\"",
+        "KBUILD_BASENAME=\"hello\"",
+        "__KBUILD_MODNAME=kmod_hello"
+      ],
+      "includePath": [
+        "${workspaceFolder}/module/include",
+        "${workspaceFolder}/module/src",
+        "${workspaceFolder}/.kernel-cache/current/build/include",
+        "${workspaceFolder}/.kernel-cache/current/build/include/uapi",
+        "${workspaceFolder}/.kernel-cache/current/build/include/generated",
+        "${workspaceFolder}/.kernel-cache/current/build/include/generated/uapi",
+        "${workspaceFolder}/.kernel-cache/current/build/ubuntu/include",
+        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include",
+        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/uapi",
+        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/generated",
+        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/generated/uapi"
+      ],
+      "browse": {
+        "path": [
+          "${workspaceFolder}/module/include",
+          "${workspaceFolder}/module/src",
+          "${workspaceFolder}/.kernel-cache/current/build/ubuntu/include",
+          "${workspaceFolder}/.kernel-cache/current/build/include",
+          "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include"
+        ],
+        "limitSymbolsToIncludedHeaders": true
+      },
+      "forcedInclude": [
+        "${workspaceFolder}/.kernel-cache/current/build/include/linux/compiler-version.h",
+        "${workspaceFolder}/.kernel-cache/current/build/include/linux/kconfig.h",
+        "${workspaceFolder}/.kernel-cache/current/build/include/linux/compiler_types.h"
+      ]
+    },
+    {
+      "name": "Linux kernel module - desktop",
+      "compilerPath": "/usr/bin/gcc-13",
+      "intelliSenseMode": "linux-gcc-x64",
+      "cStandard": "gnu11",
+      "defines": [
+        "__KERNEL__",
+        "MODULE",
+        "CC_USING_FENTRY",
+        "KBUILD_MODNAME=\"hello\"",
+        "KBUILD_BASENAME=\"hello\"",
+        "__KBUILD_MODNAME=kmod_hello"
+      ],
+      "includePath": [
+        "${workspaceFolder}/module/include",
+        "${workspaceFolder}/module/src",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/uapi",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/generated",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/generated/uapi",
+        "${workspaceFolder}/.kernel-cache/desktop/build/ubuntu/include",
+        "${workspaceFolder}/.kernel-cache/desktop/build/arch/x86/include",
+        "${workspaceFolder}/.kernel-cache/desktop/build/arch/x86/include/uapi",
+        "${workspaceFolder}/.kernel-cache/desktop/build/arch/x86/include/generated",
+        "${workspaceFolder}/.kernel-cache/desktop/build/arch/x86/include/generated/uapi"
+      ],
+      "browse": {
+        "path": [
+          "${workspaceFolder}/module/include",
+          "${workspaceFolder}/module/src",
+          "${workspaceFolder}/.kernel-cache/desktop/build/ubuntu/include",
+          "${workspaceFolder}/.kernel-cache/desktop/build/include",
+          "${workspaceFolder}/.kernel-cache/desktop/build/arch/x86/include"
+        ],
+        "limitSymbolsToIncludedHeaders": true
+      },
+      "forcedInclude": [
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/linux/compiler-version.h",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/linux/kconfig.h",
+        "${workspaceFolder}/.kernel-cache/desktop/build/include/linux/compiler_types.h"
+      ]
+    },
+    {
+      "name": "Linux kernel module - server",
+      "compilerPath": "/usr/bin/gcc-13",
+      "intelliSenseMode": "linux-gcc-x64",
+      "cStandard": "gnu11",
+      "defines": [
+        "__KERNEL__",
+        "MODULE",
+        "CC_USING_FENTRY",
+        "KBUILD_MODNAME=\"hello\"",
+        "KBUILD_BASENAME=\"hello\"",
+        "__KBUILD_MODNAME=kmod_hello"
+      ],
+      "includePath": [
+        "${workspaceFolder}/module/include",
+        "${workspaceFolder}/module/src",
+        "${workspaceFolder}/.kernel-cache/server/build/include",
+        "${workspaceFolder}/.kernel-cache/server/build/include/uapi",
+        "${workspaceFolder}/.kernel-cache/server/build/include/generated",
+        "${workspaceFolder}/.kernel-cache/server/build/include/generated/uapi",
+        "${workspaceFolder}/.kernel-cache/server/build/ubuntu/include",
+        "${workspaceFolder}/.kernel-cache/server/build/arch/x86/include",
+        "${workspaceFolder}/.kernel-cache/server/build/arch/x86/include/uapi",
+        "${workspaceFolder}/.kernel-cache/server/build/arch/x86/include/generated",
+        "${workspaceFolder}/.kernel-cache/server/build/arch/x86/include/generated/uapi"
+      ],
+      "browse": {
+        "path": [
+          "${workspaceFolder}/module/include",
+          "${workspaceFolder}/module/src",
+          "${workspaceFolder}/.kernel-cache/server/build/ubuntu/include",
+          "${workspaceFolder}/.kernel-cache/server/build/include",
+          "${workspaceFolder}/.kernel-cache/server/build/arch/x86/include"
+        ],
+        "limitSymbolsToIncludedHeaders": true
+      },
+      "forcedInclude": [
+        "${workspaceFolder}/.kernel-cache/server/build/include/linux/compiler-version.h",
+        "${workspaceFolder}/.kernel-cache/server/build/include/linux/kconfig.h",
+        "${workspaceFolder}/.kernel-cache/server/build/include/linux/compiler_types.h"
+      ]
+    }
+  ]
+}
