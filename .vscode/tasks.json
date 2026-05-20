@@ -4,7 +4,7 @@
     {
       "id": "kernelTarget",
       "type": "pickString",
-      "description": "Ubuntu 24.04 target VM",
+      "description": "Target profile",
       "options": [
         "desktop",
         "server"
@@ -20,9 +20,9 @@
       "problemMatcher": []
     },
     {
-      "label": "Kernel: Setup WSL Build",
+      "label": "Kernel: Setup Host Build",
       "type": "shell",
-      "command": "./scripts/02-setup-wsl-build.sh ${input:kernelTarget}",
+      "command": "./scripts/02-setup-host-build.sh ${input:kernelTarget}",
       "problemMatcher": []
     },
     {
@@ -39,18 +39,6 @@
       "label": "Kernel: Deploy Debug",
       "type": "shell",
       "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget}",
-      "problemMatcher": []
-    },
-    {
-      "label": "Kernel: Deploy Debug server",
-      "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh server",
-      "problemMatcher": []
-    },
-    {
-      "label": "Kernel: Deploy Debug desktop",
-      "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh desktop",
       "problemMatcher": []
     }
   ]

@@ -1,47 +1,51 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+	echo "usage: $0 <target> [--debug-symbols]" >&2
+	exit 2
+}
+
 target="${1:-}"
 symbols="${2:-}"
-case "$target" in desktop|server) ;; *) echo "usage: $0 <desktop|server> [--debug-symbols]" >&2; exit 2 ;; esac
-case "$symbols" in ""|--debug-symbols) ;; *) echo "usage: $0 <desktop|server> [--debug-symbols]" >&2; exit 2 ;; esac
+case "$symbols" in ""|--debug-symbols) ;; *) usage ;; esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "$repo_root/scripts/lib/common.sh"
+validate_target "$target" "usage: $0 <target> [--debug-symbols]"
 env_file="$repo_root/lab.local.env"
-[[ -f "$env_file" ]] || { echo "missing $env_file; copy lab.example.env first" >&2; exit 1; }
-
-set -a
+[[ -f "$env_file" ]] || die "missing $env_file; copy lab.example.env to lab.local.env and edit it"
 # shellcheck source=/dev/null
 source "$env_file"
-set +a
-
-prefix="${target^^}"
-cfg() { local name="${prefix}_$1"; printf '%s' "${!name:-}"; }
+target_is_configured "$target"
 
 ssh_bin="${SSH_BIN:-ssh}"
 sshpass_bin="${SSHPASS_BIN:-sshpass}"
-ssh_host="$(cfg SSH_HOST)"
-ssh_port="$(cfg SSH_PORT)"
-ssh_user="$(cfg SSH_USER)"
-ssh_pass="$(cfg SSH_PASS)"
-sudo_pass="$(cfg SUDO_PASS)"
-kgdb_tty="$(cfg KGDB_TTY)"
-kgdb_baud="$(cfg KGDB_BAUD)"
-
-[[ -n "$ssh_host" && -n "$ssh_user" ]] || {
-	echo "missing ${prefix}_SSH_HOST or ${prefix}_SSH_USER in lab.local.env" >&2
-	exit 1
-}
+ssh_host="$(target_require_cfg "$target" SSH_HOST)"
+ssh_port="$(target_cfg "$target" SSH_PORT)"
+ssh_user="$(target_require_cfg "$target" SSH_USER)"
+ssh_pass="$(target_cfg "$target" SSH_PASS)"
+sudo_pass="$(target_cfg "$target" SUDO_PASS)"
+target_os="$(target_cfg "$target" OS)"
+kgdb_tty="$(target_cfg "$target" KGDB_TTY)"
+kgdb_baud="$(target_cfg "$target" KGDB_BAUD)"
 
 ssh_port="${ssh_port:-22}"
+target_os="${target_os:-ubuntu}"
 kgdb_tty="${kgdb_tty:-ttyS0}"
 kgdb_baud="${kgdb_baud:-115200}"
 sudo_pass="${sudo_pass:-$ssh_pass}"
 sudo_pass_b64="$(printf '%s' "$sudo_pass" | base64 -w0)"
 
+case "$target_os" in
+	ubuntu) ;;
+	*) die "unsupported TARGET_OS[$target]='$target_os'; only ubuntu targets are implemented" ;;
+esac
+
 if [[ -n "$ssh_pass" ]] && ! command -v "$sshpass_bin" >/dev/null 2>&1; then
 	echo "ssh password is configured, but $sshpass_bin is not installed" >&2
-	echo "install it in WSL: sudo apt-get install -y sshpass" >&2
+	echo "install it on the build host: sudo apt-get install -y sshpass" >&2
 	exit 1
 fi
 
@@ -53,7 +57,7 @@ fi
 echo "provisioning $target at $ssh_user@$ssh_host:$ssh_port"
 
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" -t "$ssh_user@$ssh_host" \
-	"KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' bash -s" <<'REMOTE'
+	"TARGET_OS='$target_os' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' bash -s" <<'REMOTE'
 set -euo pipefail
 
 sudo_run() {
@@ -75,6 +79,7 @@ apt_retry() {
 . /etc/os-release
 kernel="$(uname -r)"
 codename="${VERSION_CODENAME:-noble}"
+[[ "${TARGET_OS:-ubuntu}" == "ubuntu" ]] || { echo "unsupported target OS: ${TARGET_OS:-}" >&2; exit 1; }
 [[ "${ID:-}" == "ubuntu" ]] || { echo "target is not Ubuntu" >&2; exit 1; }
 sudo_auth
 
@@ -102,7 +107,7 @@ EOF
 			exit 1
 		}
 fi
-[[ -r "$vmlinux" ]] || echo "note: $vmlinux is missing; F5 KGDB source debugging may need it"
+[[ -r "$vmlinux" ]] || echo "note: $vmlinux is missing; VS Code source debugging may need it"
 
 grub_file=/etc/default/grub
 current="$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$grub_file" | head -1)"

@@ -1,46 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() {
-	echo "usage: $0 <desktop|server>" >&2
-	exit 2
-}
-
 target="${1:-}"
-case "$target" in
-	desktop|server) ;;
-	*) usage ;;
-esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "$repo_root/scripts/lib/common.sh"
+validate_target "$target" "usage: $0 <target>"
 env_file="$repo_root/lab.local.env"
-
-if [[ ! -f "$env_file" ]]; then
-	echo "missing $env_file; copy lab.example.env to lab.local.env and edit it" >&2
-	exit 1
-fi
-
-set -a
+[[ -f "$env_file" ]] || die "missing $env_file; copy lab.example.env to lab.local.env and edit it"
 # shellcheck source=/dev/null
 source "$env_file"
-set +a
-
-prefix="${target^^}"
-cfg() {
-	local name="${prefix}_$1"
-	printf '%s' "${!name:-}"
-}
+target_is_configured "$target"
 
 ssh_bin="${SSH_BIN:-ssh}"
 scp_bin="${SCP_BIN:-scp}"
 sshpass_bin="${SSHPASS_BIN:-sshpass}"
-ssh_host="$(cfg SSH_HOST)"
-ssh_port="$(cfg SSH_PORT)"
-ssh_user="$(cfg SSH_USER)"
-ssh_pass="$(cfg SSH_PASS)"
-sudo_pass="$(cfg SUDO_PASS)"
-remote_dir="$(cfg REMOTE_DIR)"
-kgdb_endpoint="$(cfg KGDB_ENDPOINT)"
+ssh_host="$(target_require_cfg "$target" SSH_HOST)"
+ssh_port="$(target_cfg "$target" SSH_PORT)"
+ssh_user="$(target_require_cfg "$target" SSH_USER)"
+ssh_pass="$(target_cfg "$target" SSH_PASS)"
+sudo_pass="$(target_cfg "$target" SUDO_PASS)"
+remote_dir="$(target_cfg "$target" REMOTE_DIR)"
+debug_endpoint="$(target_require_cfg "$target" DEBUG_ENDPOINT)"
 debug_delay_ms="${DEBUG_LOAD_DELAY_MS:-5000}"
 
 ssh_port="${ssh_port:-22}"
@@ -48,14 +30,9 @@ remote_dir="${remote_dir:-/tmp/small-ko}"
 sudo_pass="${sudo_pass:-$ssh_pass}"
 sudo_pass_b64="$(printf '%s' "$sudo_pass" | base64 -w0)"
 
-[[ -n "$ssh_host" && -n "$ssh_user" && -n "$kgdb_endpoint" ]] || {
-	echo "missing ${prefix}_SSH_HOST, ${prefix}_SSH_USER, or ${prefix}_KGDB_ENDPOINT" >&2
-	exit 1
-}
-
 if [[ -n "$ssh_pass" ]] && ! command -v "$sshpass_bin" >/dev/null 2>&1; then
 	echo "ssh password is configured, but $sshpass_bin is not installed" >&2
-	echo "install it in WSL: sudo apt-get install -y sshpass" >&2
+	echo "install it on the build host: sudo apt-get install -y sshpass" >&2
 	exit 1
 fi
 
@@ -81,15 +58,15 @@ vmlinux="$cache_dir/vmlinux"
 
 if [[ ! -f "$kernel_file" ]]; then
 	echo "missing kernel cache for $target" >&2
-	echo "run scripts/02-setup-wsl-build.sh $target first" >&2
+	echo "run scripts/02-setup-host-build.sh $target first" >&2
 	exit 1
 fi
 
 if [[ ! -f "$vmlinux" ]]; then
 	echo "missing $vmlinux" >&2
-	echo "module builds may work, but VS Code KGDB debugging needs the matching vmlinux" >&2
+	echo "module builds may work, but VS Code source debugging needs the matching vmlinux" >&2
 	echo "install the target's linux-image-*-dbgsym package, then rerun:" >&2
-	echo "  scripts/02-setup-wsl-build.sh $target" >&2
+	echo "  scripts/02-setup-host-build.sh $target" >&2
 	exit 1
 fi
 
@@ -106,13 +83,12 @@ fi
 gdb_dir="$repo_root/.gdb"
 mkdir -p "$gdb_dir"
 
-ready_file="$gdb_dir/$target.ready"
 symbols_file="$gdb_dir/$target-module-symbols.gdb"
 gdb_file="$gdb_dir/$target-kgdb.gdb"
 loader_log="$gdb_dir/$target-loader.log"
 loader_script="$gdb_dir/$target-loader.sh"
 
-rm -f "$ready_file" "$symbols_file" "$loader_log" "$loader_script"
+rm -f "$symbols_file" "$loader_log" "$loader_script"
 
 remote_module="$remote_dir/hello.ko"
 remote_sudo="$(remote_sudo_prefix)"
@@ -138,15 +114,17 @@ set substitute-path $intermediate_dir $repo_root/module
 directory $repo_root/module/src
 directory $repo_root/module/include
 symbol-file $vmlinux
-target remote $kgdb_endpoint
+target remote $debug_endpoint
 source $symbols_file
 EOF
+
+ln -sfn "$target-kgdb.gdb" "$gdb_dir/current-kgdb.gdb"
+ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 
 {
 	printf '#!/usr/bin/env bash\n'
 	printf 'set -euo pipefail\n'
 	printf 'target=%q\n' "$target"
-	printf 'ready_file=%q\n' "$ready_file"
 	printf 'symbols_file=%q\n' "$symbols_file"
 	printf 'artifact=%q\n' "$artifact"
 	printf 'ssh_bin=%q\n' "$ssh_bin"
