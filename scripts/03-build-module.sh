@@ -1,25 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() {
-	echo "usage: $0 <desktop|server>" >&2
-	exit 2
-}
-
 target="${1:-}"
-case "$target" in
-	desktop|server) ;;
-	*) usage ;;
-esac
-
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "$repo_root/scripts/lib/common.sh"
+validate_target "$target" "usage: $0 <target>"
+
 cache_dir="$repo_root/.kernel-cache/$target"
 kernel_file="$cache_dir/kernel.release"
 kdir="$cache_dir/build"
 
 if [[ ! -f "$kernel_file" || ! -d "$kdir" ]]; then
 	echo "missing kernel cache for $target" >&2
-	echo "run scripts/02-setup-wsl-build.sh $target first" >&2
+	echo "run scripts/02-setup-host-build.sh $target first" >&2
 	exit 1
 fi
 
