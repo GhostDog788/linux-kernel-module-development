@@ -93,6 +93,34 @@ rm -f "$symbols_file" "$loader_log" "$loader_script"
 remote_module="$remote_dir/hello.ko"
 remote_sudo="$(remote_sudo_prefix)"
 
+# Kill any local gdb processes that still hold a TCP connection to the bridge.
+# bridge-kgdb.ps1 serves one client at a time; leftover gdb processes from
+# previous sessions (zombie bare-gdb invocations, half-torn-down VS Code
+# launches, etc.) sit in the bridge's accept queue and block fresh attaches.
+debug_host="${debug_endpoint%:*}"
+debug_port="${debug_endpoint##*:}"
+if command -v ss >/dev/null 2>&1; then
+	stale_pid_list=$({ ss -ntp 2>/dev/null \
+		| grep -F "$debug_host:$debug_port" \
+		| grep -oE 'pid=[0-9]+' \
+		| cut -d= -f2 \
+		| sort -u; } || true)
+	stale_gdb_pids=""
+	for pid in $stale_pid_list; do
+		if [[ "$(ps -p "$pid" -o comm= 2>/dev/null || true)" == "gdb" ]]; then
+			stale_gdb_pids="$stale_gdb_pids $pid"
+		fi
+	done
+	if [[ -n "$stale_gdb_pids" ]]; then
+		echo "killing leftover gdb clients on $debug_endpoint:"
+		# shellcheck disable=SC2086
+		ps -p $stale_gdb_pids -o pid,cmd 2>/dev/null | tail -n +2 | sed 's/^/  /' || true
+		# shellcheck disable=SC2086
+		kill -9 $stale_gdb_pids 2>/dev/null || true
+		sleep 0.3
+	fi
+fi
+
 echo "uploading $artifact to $ssh_target:$remote_module"
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" "mkdir -p '$remote_dir'"
 SSHPASS="$ssh_pass" "${scp_cmd[@]}" "$artifact" "$ssh_target:$remote_module"
@@ -118,7 +146,16 @@ target remote $debug_endpoint
 source $symbols_file
 EOF
 
+# Trimmed-down variant for IDEs that handle the gdb-side attach themselves
+# (Native Debug, cppdbg with miDebuggerServerAddress). The IDE has already
+# called `target remote` and loaded the executable, so commands that touch
+# global gdb state (mi-async, remote timeouts, architecture override) error
+# with "Cannot change this setting while the inferior is running" — drop them.
+gdb_attached_file="$gdb_dir/$target-kgdb-attached.gdb"
+grep -vE '^(target remote |set mi-async |set target-async |set tcp connect-timeout |set remotetimeout |set architecture |symbol-file )' "$gdb_file" > "$gdb_attached_file"
+
 ln -sfn "$target-kgdb.gdb" "$gdb_dir/current-kgdb.gdb"
+ln -sfn "$target-kgdb-attached.gdb" "$gdb_dir/current-kgdb-attached.gdb"
 ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 
 {
@@ -179,6 +216,21 @@ while ((SECONDS < deadline)); do
 				echo "echo loaded hello.ko module symbols for $target\\n"
 			} > "$symbols_file"
 			echo "wrote module symbols to $symbols_file"
+			# Block until kgdb_breakpoint() actually halts the kernel. Returning
+			# earlier would race the VS Code F5 flow: cppdbg launches gdb
+			# immediately, gdb sends qSupported into the still-running kernel's
+			# console buffer where kgdb never sees it, and the launch hangs
+			# forever. We detect halt by SSH going unreachable.
+			echo "waiting for kgdb halt..."
+			halt_deadline=$((SECONDS + 60))
+			while ((SECONDS < halt_deadline)); do
+				if ! SSHPASS="$ssh_pass" timeout 2 "${ssh_cmd[@]}" ":" >/dev/null 2>&1; then
+					echo "kgdb halted; ready for gdb to attach"
+					exit 0
+				fi
+				sleep 0.3
+			done
+			echo "warning: kgdb did not halt within 60s; gdb may hang on target remote" >&2
 			exit 0
 		fi
 	fi

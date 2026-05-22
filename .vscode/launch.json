@@ -3,6 +3,22 @@
   "configurations": [
     {
       "name": "Kernel: Debug",
+      "type": "gdb",
+      "request": "attach",
+      "executable": "${workspaceFolder}/.gdb/current-vmlinux",
+      "target": "172.27.240.1:5520",
+      "remote": true,
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Kernel: Deploy Debug",
+      "valuesFormatting": "parseText",
+      "autorun": [
+        "source ${workspaceFolder}/.gdb/current-kgdb-attached.gdb",
+        "hbreak chuck_device_register",
+        "continue"
+      ]
+    },
+    {
+      "name": "Kernel: Debug (cppdbg, slow on thread enum)",
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}/.gdb/current-vmlinux",

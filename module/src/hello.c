@@ -9,7 +9,7 @@
 static unsigned int debug_delay_ms = 5000;
 module_param(debug_delay_ms, uint, 0644);
 MODULE_PARM_DESC(debug_delay_ms,
-		 "Milliseconds to wait before kgdb_breakpoint so symbols can load");
+		 "Milliseconds to sleep at the start of init so the host can attach GDB and set breakpoints");
 
 static int hello_init(void)
 {

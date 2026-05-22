@@ -40,6 +40,19 @@
       "type": "shell",
       "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget}",
       "problemMatcher": []
+    },
+    {
+      "label": "Kernel: GDB",
+      "type": "shell",
+      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} && gdb -tui ${workspaceFolder}/.gdb/current-vmlinux -x ${workspaceFolder}/.gdb/current-kgdb.gdb",
+      "presentation": {
+        "echo": false,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
     }
   ]
 }

@@ -57,7 +57,7 @@ fi
 echo "provisioning $target at $ssh_user@$ssh_host:$ssh_port"
 
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" -t "$ssh_user@$ssh_host" \
-	"TARGET_OS='$target_os' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' bash -s" <<'REMOTE'
+	"TARGET_OS='$target_os' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' DEBUG_MAXCPUS='${DEBUG_MAXCPUS:-}' bash -s" <<'REMOTE'
 set -euo pipefail
 
 sudo_run() {
@@ -111,7 +111,14 @@ fi
 
 grub_file=/etc/default/grub
 current="$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$grub_file" | head -1)"
-for arg in "kgdboc=${KGDB_TTY},${KGDB_BAUD}" "nokaslr" "sysrq_always_enabled=1"; do
+# Strip any prior values for the keys we manage so reruns with changed values
+# replace rather than append.
+current="$(printf '%s' "$current" | sed -E 's/(^| )(kgdboc=|maxcpus=)[^ ]*//g; s/  */ /g; s/^ +//; s/ +$//')"
+args=("kgdboc=${KGDB_TTY},${KGDB_BAUD}" "nokaslr" "sysrq_always_enabled=1")
+if [[ -n "${DEBUG_MAXCPUS:-}" ]]; then
+	args+=("maxcpus=${DEBUG_MAXCPUS}")
+fi
+for arg in "${args[@]}"; do
 	case " $current " in *" $arg "*) ;; *) current="${current:+$current }$arg" ;; esac
 done
 

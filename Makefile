@@ -16,7 +16,7 @@ MODULE_DIR ?= $(CURDIR)/module
 all: modules
 
 modules: prepare-build
-	$(MAKE) -C "$(KDIR)" M="$(INTERMEDIATE_DIR)" modules
+	$(MAKE) -C "$(KDIR)" M="$(INTERMEDIATE_DIR)" MODULE_REAL_DIR="$(MODULE_DIR)" modules
 	mkdir -p "$(ARTIFACT_DIR)"
 	mv "$(INTERMEDIATE_DIR)/$(MODULE_NAME).ko" "$(ARTIFACT_DIR)/$(MODULE_NAME).ko"
 	@echo "built $(ARTIFACT_DIR)/$(MODULE_NAME).ko"
