@@ -24,9 +24,26 @@ The lab uses two kinds of machines:
    to install headers, find kernel build trees, and configure debugging for that
    distro.
 
-For debugging, GDB on the development host connects to an IP address and port.
-That endpoint can be opened however you like. This repo documents two provider
-options: VMware's built-in debug stub and a VMware serial port bridged to TCP.
+## Debug Methods
+
+This repo supports two debug methods. Provisioning (script 01) and the deploy
+step (script 04) both take a `<kgdb|qemu>` argument so you can switch between
+them per run.
+
+- **`kgdb`** — in-kernel KGDB talking over the guest's serial port. The
+  provisioning step adds `kgdboc=ttyS*,115200` and `sysrq_always_enabled=1` to
+  the guest's kernel command line. To halt the running kernel into GDB, run
+  `echo g | sudo tee /proc/sysrq-trigger` on the target (or Ctrl+C inside GDB
+  if your endpoint supports it). Useful when you cannot easily change the
+  hypervisor's command line, e.g. VMware running as your only option.
+
+- **`qemu`** — QEMU's built-in gdbstub (`-gdb tcp::PORT` or `-s`). No KGDB in
+  the guest is required; the hypervisor halts the vCPU directly. VMware's
+  `debugStub.listen.guest64` is the same shape and slots into this method too.
+  Connecting GDB to the stub halts the vCPU; set breakpoints, then `continue`.
+
+The module does **not** call `kgdb_breakpoint()` on insmod. In both methods you
+break manually after the deploy step finishes.
 
 ## Configure The Lab
 
@@ -56,14 +73,20 @@ declare -A TARGET_SSH_HOST=(
 Target names may contain letters, numbers, `_`, or `-`. A target named
 `ubuntu-server` is configured with map keys like `[ubuntu-server]=...`.
 
-The debug endpoint is the host and port that GDB should connect to from the
-development host:
+Endpoints are split per debug method. Fill the one(s) you intend to use:
 
 ```bash
-declare -A TARGET_DEBUG_ENDPOINT=(
-  [server]=127.0.0.1:8864
+declare -A TARGET_DEBUG_ENDPOINT_KGDB=(
+  [server]=127.0.0.1:5520
+)
+
+declare -A TARGET_DEBUG_ENDPOINT_QEMU=(
+  [server]=127.0.0.1:1234
 )
 ```
+
+Either map may be left empty per target. Script 04 errors clearly if the
+endpoint for the method you picked is missing.
 
 For now, target provisioning and header sync implement `TARGET_OS[...]=ubuntu`.
 Adding another target distro should happen by adding a new target OS backend to
@@ -71,17 +94,20 @@ the scripts instead of special-casing a profile name.
 
 ## Prepare A Target
 
-Provisioning is target-side setup. It currently supports Ubuntu targets.
+Provisioning is target-side setup. It currently supports Ubuntu targets and
+takes the debug method as a second argument.
 
 ```bash
-./scripts/01-provision-target.sh server
+./scripts/01-provision-target.sh server kgdb     # KGDB path
+./scripts/01-provision-target.sh server qemu     # QEMU stub path
 ```
 
-This installs the running target kernel's headers and `rsync`. It also prepares
-the target for the serial KGDB path by adding boot arguments such as:
+Both modes install the running target kernel's headers and `rsync`, and add
+`nokaslr` to the kernel command line so vmlinux symbols line up with running
+addresses. `kgdb` mode additionally adds:
 
 ```text
-kgdboc=ttyS0,115200 nokaslr sysrq_always_enabled=1
+kgdboc=ttyS0,115200 sysrq_always_enabled=1
 ```
 
 Reboot the target VM after provisioning.
@@ -89,11 +115,11 @@ Reboot the target VM after provisioning.
 For source debugging with full kernel symbols, provision with debug symbols:
 
 ```bash
-./scripts/01-provision-target.sh server --debug-symbols
+./scripts/01-provision-target.sh server qemu --debug-symbols
 ```
 
-Then sync the target kernel headers, build tree, and optional `vmlinux` into the
-development host:
+Then sync the target kernel headers, build tree, and optional `vmlinux` into
+the development host (script 02 is the same regardless of debug method):
 
 ```bash
 ./scripts/02-setup-host-build.sh server
@@ -125,21 +151,18 @@ script updates that link to the most recently synced target.
 
 ## Debug From VS Code
 
-The VS Code debug configuration uses the same target-picking mechanism as the
-build tasks. The checked-in picker includes `desktop` and `server`; add new
-profile names to `.vscode/tasks.json` if you add more target profiles.
+The VS Code debug tasks share two pickers: `kernelTarget` and `debugMethod`.
+Both are listed in `.vscode/tasks.json`; keep them in sync with `TARGETS` in
+`lab.local.env`.
 
 1. Select `Kernel: Debug`.
 2. Press F5.
 3. VS Code runs the `Kernel: Deploy Debug` prelaunch task.
-4. The task prompts for `kernelTarget`.
-5. `scripts/04-deploy-debug-vscode.sh <target>` uploads and loads `hello.ko`,
-   prepares module symbols, and writes the current GDB files under `.gdb/`.
-6. VS Code starts GDB and sources `.gdb/current-kgdb.gdb`.
-
-Source debugging through `scripts/04-deploy-debug-vscode.sh` and the VS Code
-launch task is still work in progress. The current goal is to load module
-symbols and stop in `module/src/hello.c`.
+4. The task prompts for `kernelTarget` and `debugMethod`.
+5. `scripts/04-deploy-debug-vscode.sh <target> <method>` uploads and loads
+   `hello.ko`, prepares module symbols, and writes the current GDB files under
+   `.gdb/`.
+6. VS Code starts GDB and sources `.gdb/current-debug.gdb`.
 
 The generated GDB script sets the kernel architecture to `i386:x86-64`, loads
 the target `vmlinux`, adds module symbols from `/sys/module/hello/sections/*`,
@@ -153,11 +176,27 @@ GDB only needs an endpoint in this form:
 <ip-address>:<port>
 ```
 
-Put that value in `TARGET_DEBUG_ENDPOINT` in `lab.local.env`. The endpoint can
-come from VMware's debug stub, the serial bridge below, or any other bridge that
-speaks GDB remote protocol.
+Put that value in `TARGET_DEBUG_ENDPOINT_KGDB` or `TARGET_DEBUG_ENDPOINT_QEMU`
+in `lab.local.env`, depending on the method you want to use.
 
-### Option A: VMware Debug Stub (Recommended)
+### QEMU gdbstub
+
+Launch QEMU with the built-in stub exposed on a TCP port, e.g.:
+
+```text
+qemu-system-x86_64 ... -gdb tcp::1234
+```
+
+(Use `-S` if you want the vCPU paused at boot. Without `-S`, the guest runs
+until GDB connects and halts it.)
+
+```bash
+declare -A TARGET_DEBUG_ENDPOINT_QEMU=(
+  [server]=127.0.0.1:1234
+)
+```
+
+### VMware Debug Stub
 
 Power off the VM, open the target VM's `.vmx` file, and add:
 
@@ -168,60 +207,38 @@ debugStub.listen.guest64.remote = "TRUE"
 debugStub.hideBreakpoints = "FALSE"
 ```
 
-Start the VM after saving the `.vmx` file. Then set the matching endpoint:
+Start the VM after saving the `.vmx` file. The VMware stub is the same shape
+as QEMU's gdbstub — use the `qemu` debug method:
 
 ```bash
-declare -A TARGET_DEBUG_ENDPOINT=(
+declare -A TARGET_DEBUG_ENDPOINT_QEMU=(
   [server]=127.0.0.1:8864
 )
 ```
 
-If the development host cannot reach the VMware host's loopback address, use an
-address for the VMware host that is reachable from the development host. If both
-VMs may run at the same time, give each VM a different
-`debugStub.port.guest64` value.
-
-This option does not need a VMware serial port or the PowerShell bridge.
-
-### Option B: VMware Serial Port To TCP
+### KGDB Over Serial → TCP
 
 Use this path if you want Linux KGDB over a virtual serial port:
 
 ```text
-VS Code -> GDB -> TCP port -> named pipe -> VMware serial port -> Ubuntu KGDB
+VS Code -> GDB -> TCP port -> serial bridge -> guest /dev/ttyS0 -> Ubuntu KGDB
 ```
 
-In VMware Workstation, power off the VM and add a serial port:
+How you build the bridge depends on the hypervisor:
 
-1. Select `Use named pipe`.
-2. Set a unique pipe name.
-3. Select `This end is the server`.
-4. Select `The other end is an application`.
-5. Enable `Connect at power on`.
+- **QEMU:** `-serial tcp:127.0.0.1:5520,server,nowait`
+- **VMware Workstation:** named pipe + `host/bridge-kgdb.ps1`. Configure a
+  serial port with `Use named pipe`, `This end is the server`, `The other end
+  is an application`, `Connect at power on`. The repo defaults to
+  `\\.\pipe\kgdb-<target>` and bridges it to `127.0.0.1:5520` via the
+  PowerShell script.
 
-The repo defaults are:
-
-```text
-desktop VM: \\.\pipe\kgdb-desktop
-server VM:  \\.\pipe\kgdb-server
-```
-
-Start the bridge from Windows PowerShell on the VMware host:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\host\bridge-kgdb.ps1 -Target server
-```
-
-The default server bridge is:
-
-```text
-\\.\pipe\kgdb-server  <->  127.0.0.1:5520
-```
-
-Set the matching endpoint:
+Provision the target with the `kgdb` method and set the matching endpoint:
 
 ```bash
-declare -A TARGET_DEBUG_ENDPOINT=(
+./scripts/01-provision-target.sh server kgdb
+
+declare -A TARGET_DEBUG_ENDPOINT_KGDB=(
   [server]=127.0.0.1:5520
 )
 
@@ -241,18 +258,12 @@ The TTY and baud rate must match the boot arguments added by provisioning.
 From the development host, check the endpoint before launching GDB:
 
 ```bash
-nc -vz 127.0.0.1 8864
+nc -vz 127.0.0.1 1234
 ```
 
-For the serial bridge, you can also check from Windows PowerShell:
-
-```powershell
-Test-NetConnection 127.0.0.1 -Port 5520
-```
-
-If the VMware host can connect but the development host cannot, use an address
-for the VMware host that the development host can reach instead of `127.0.0.1`.
-On WSL, the Windows host address is often listed as the resolver:
+If the hypervisor host can connect but the development host cannot, use an
+address for the hypervisor host that the development host can reach instead of
+`127.0.0.1`. On WSL, the Windows host address is often listed as the resolver:
 
 ```bash
 grep nameserver /etc/resolv.conf
@@ -300,18 +311,19 @@ Leave `TARGET_SUDO_PASS[target]` empty when the sudo password is the same as
 the SSH password.
 
 If F5 fails with `target remote ... Connection timed out`, the endpoint in
-`.gdb/current-kgdb.gdb` is not reachable from the development host. Check
-`TARGET_DEBUG_ENDPOINT[target]` and verify that your endpoint provider is
+`.gdb/current-debug.gdb` is not reachable from the development host. Check
+`TARGET_DEBUG_ENDPOINT_KGDB[target]` or `TARGET_DEBUG_ENDPOINT_QEMU[target]`
+(depending on the method you picked) and verify that your endpoint provider is
 listening.
 
 If GDB connects but the module does not load, inspect:
 
 ```bash
-cat .gdb/server-loader.log
+cat .gdb/server-qemu-loader.log
 ```
 
-Use the target-specific log name for the selected target, for example
-`.gdb/desktop-loader.log`.
+Use the target- and method-specific log name for your run, for example
+`.gdb/desktop-kgdb-loader.log`.
 
 If breakpoints bind to files under `build/intermediate/...`, regenerate the GDB
 files by pressing F5 again. The generated script should map those staged paths

@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+	echo "usage: $0 <target> <kgdb|qemu>" >&2
+	exit 2
+}
+
 target="${1:-}"
+debug_method="${2:-}"
+case "$debug_method" in kgdb|qemu) ;; *) usage ;; esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/lib/common.sh
 source "$repo_root/scripts/lib/common.sh"
-validate_target "$target" "usage: $0 <target>"
+validate_target "$target" "usage: $0 <target> <kgdb|qemu>"
 env_file="$repo_root/lab.local.env"
 [[ -f "$env_file" ]] || die "missing $env_file; copy lab.example.env to lab.local.env and edit it"
 # shellcheck source=/dev/null
@@ -22,7 +29,8 @@ ssh_user="$(target_require_cfg "$target" SSH_USER)"
 ssh_pass="$(target_cfg "$target" SSH_PASS)"
 sudo_pass="$(target_cfg "$target" SUDO_PASS)"
 remote_dir="$(target_cfg "$target" REMOTE_DIR)"
-debug_endpoint="$(target_require_cfg "$target" DEBUG_ENDPOINT)"
+endpoint_key="DEBUG_ENDPOINT_${debug_method^^}"
+debug_endpoint="$(target_require_cfg "$target" "$endpoint_key")"
 debug_delay_ms="${DEBUG_LOAD_DELAY_MS:-5000}"
 
 ssh_port="${ssh_port:-22}"
@@ -83,20 +91,21 @@ fi
 gdb_dir="$repo_root/.gdb"
 mkdir -p "$gdb_dir"
 
-symbols_file="$gdb_dir/$target-module-symbols.gdb"
-gdb_file="$gdb_dir/$target-kgdb.gdb"
-loader_log="$gdb_dir/$target-loader.log"
-loader_script="$gdb_dir/$target-loader.sh"
+symbols_file="$gdb_dir/$target-$debug_method-module-symbols.gdb"
+gdb_file="$gdb_dir/$target-$debug_method.gdb"
+loader_log="$gdb_dir/$target-$debug_method-loader.log"
+loader_script="$gdb_dir/$target-$debug_method-loader.sh"
 
 rm -f "$symbols_file" "$loader_log" "$loader_script"
 
 remote_module="$remote_dir/hello.ko"
 remote_sudo="$(remote_sudo_prefix)"
 
-# Kill any local gdb processes that still hold a TCP connection to the bridge.
-# bridge-kgdb.ps1 serves one client at a time; leftover gdb processes from
-# previous sessions (zombie bare-gdb invocations, half-torn-down VS Code
-# launches, etc.) sit in the bridge's accept queue and block fresh attaches.
+# Kill any local gdb processes that still hold a TCP connection to the debug
+# endpoint. Both KGDB's serial bridge and QEMU's gdbstub serve one client at a
+# time; leftover gdb processes from previous sessions (zombie bare-gdb
+# invocations, half-torn-down VS Code launches, etc.) sit in the endpoint's
+# accept queue and block fresh attaches.
 debug_host="${debug_endpoint%:*}"
 debug_port="${debug_endpoint##*:}"
 if command -v ss >/dev/null 2>&1; then
@@ -151,11 +160,11 @@ EOF
 # called `target remote` and loaded the executable, so commands that touch
 # global gdb state (mi-async, remote timeouts, architecture override) error
 # with "Cannot change this setting while the inferior is running" — drop them.
-gdb_attached_file="$gdb_dir/$target-kgdb-attached.gdb"
+gdb_attached_file="$gdb_dir/$target-$debug_method-attached.gdb"
 grep -vE '^(target remote |set mi-async |set target-async |set tcp connect-timeout |set remotetimeout |set architecture |symbol-file )' "$gdb_file" > "$gdb_attached_file"
 
-ln -sfn "$target-kgdb.gdb" "$gdb_dir/current-kgdb.gdb"
-ln -sfn "$target-kgdb-attached.gdb" "$gdb_dir/current-kgdb-attached.gdb"
+ln -sfn "$target-$debug_method.gdb" "$gdb_dir/current-debug.gdb"
+ln -sfn "$target-$debug_method-attached.gdb" "$gdb_dir/current-debug-attached.gdb"
 ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 
 {
@@ -216,28 +225,13 @@ while ((SECONDS < deadline)); do
 				echo "echo loaded hello.ko module symbols for $target\\n"
 			} > "$symbols_file"
 			echo "wrote module symbols to $symbols_file"
-			# Block until kgdb_breakpoint() actually halts the kernel. Returning
-			# earlier would race the VS Code F5 flow: cppdbg launches gdb
-			# immediately, gdb sends qSupported into the still-running kernel's
-			# console buffer where kgdb never sees it, and the launch hangs
-			# forever. We detect halt by SSH going unreachable.
-			echo "waiting for kgdb halt..."
-			halt_deadline=$((SECONDS + 60))
-			while ((SECONDS < halt_deadline)); do
-				if ! SSHPASS="$ssh_pass" timeout 2 "${ssh_cmd[@]}" ":" >/dev/null 2>&1; then
-					echo "kgdb halted; ready for gdb to attach"
-					exit 0
-				fi
-				sleep 0.3
-			done
-			echo "warning: kgdb did not halt within 60s; gdb may hang on target remote" >&2
 			exit 0
 		fi
 	fi
 	sleep 0.2
 done
 
-echo "failed to discover /sys/module/hello/sections/.text before breakpoint"
+echo "failed to discover /sys/module/hello/sections/.text within 30s"
 exit 1
 LOADER
 } > "$loader_script"

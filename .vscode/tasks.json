@@ -10,13 +10,23 @@
         "server"
       ],
       "default": "server"
+    },
+    {
+      "id": "debugMethod",
+      "type": "pickString",
+      "description": "Debug method",
+      "options": [
+        "kgdb",
+        "qemu"
+      ],
+      "default": "qemu"
     }
   ],
   "tasks": [
     {
       "label": "Kernel: Provision Target",
       "type": "shell",
-      "command": "./scripts/01-provision-target.sh ${input:kernelTarget}",
+      "command": "./scripts/01-provision-target.sh ${input:kernelTarget} ${input:debugMethod}",
       "problemMatcher": []
     },
     {
@@ -38,13 +48,13 @@
     {
       "label": "Kernel: Deploy Debug",
       "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget}",
+      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} ${input:debugMethod}",
       "problemMatcher": []
     },
     {
       "label": "Kernel: GDB",
       "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} && gdb -tui ${workspaceFolder}/.gdb/current-vmlinux -x ${workspaceFolder}/.gdb/current-kgdb.gdb",
+      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} ${input:debugMethod} && gdb -tui ${workspaceFolder}/.gdb/current-vmlinux -x ${workspaceFolder}/.gdb/current-debug.gdb",
       "presentation": {
         "echo": false,
         "reveal": "always",

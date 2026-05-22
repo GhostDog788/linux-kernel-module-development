@@ -6,13 +6,13 @@
       "type": "gdb",
       "request": "attach",
       "executable": "${workspaceFolder}/.gdb/current-vmlinux",
-      "target": "172.27.240.1:5520",
+      "target": "127.0.0.1:1234",
       "remote": true,
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Kernel: Deploy Debug",
       "valuesFormatting": "parseText",
       "autorun": [
-        "source ${workspaceFolder}/.gdb/current-kgdb-attached.gdb",
+        "source ${workspaceFolder}/.gdb/current-debug-attached.gdb",
         "hbreak chuck_device_register",
         "continue"
       ]
@@ -30,7 +30,7 @@
       "setupCommands": [
         {
           "description": "Attach GDB to the selected target",
-          "text": "source ${workspaceFolder}/.gdb/current-kgdb.gdb",
+          "text": "source ${workspaceFolder}/.gdb/current-debug.gdb",
           "ignoreFailures": false
         }
       ],

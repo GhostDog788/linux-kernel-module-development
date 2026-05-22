@@ -2,8 +2,6 @@
 #include "chuck_message.h"
 
 #include <linux/delay.h>
-#include <linux/kgdb.h>
-#include <linux/kconfig.h>
 #include <linux/module.h>
 
 static unsigned int debug_delay_ms = 5000;
@@ -17,12 +15,6 @@ static int hello_init(void)
 
 	if (debug_delay_ms)
 		msleep(debug_delay_ms);
-
-#if IS_ENABLED(CONFIG_KGDB)
-	kgdb_breakpoint();
-#else
-	pr_warn("hello: CONFIG_KGDB is disabled; continuing without breakpoint\n");
-#endif
 
 	ret = chuck_device_register();
 	if (ret) {
@@ -47,4 +39,4 @@ module_exit(hello_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("small-ko lab");
-MODULE_DESCRIPTION("Multi-file char device module for KGDB source debugging");
+MODULE_DESCRIPTION("Multi-file char device module for kernel source debugging");
