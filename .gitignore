@@ -16,3 +16,5 @@ modules.order
 .codex
 kernel.gdb
 CLAUDE.md
+session.md
+.claude/

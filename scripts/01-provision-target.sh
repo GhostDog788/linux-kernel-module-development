@@ -2,18 +2,20 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 <target> [--debug-symbols]" >&2
+	echo "usage: $0 <target> <kgdb|qemu> [--debug-symbols]" >&2
 	exit 2
 }
 
 target="${1:-}"
-symbols="${2:-}"
+debug_method="${2:-}"
+symbols="${3:-}"
+case "$debug_method" in kgdb|qemu) ;; *) usage ;; esac
 case "$symbols" in ""|--debug-symbols) ;; *) usage ;; esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/lib/common.sh
 source "$repo_root/scripts/lib/common.sh"
-validate_target "$target" "usage: $0 <target> [--debug-symbols]"
+validate_target "$target" "usage: $0 <target> <kgdb|qemu> [--debug-symbols]"
 env_file="$repo_root/lab.local.env"
 [[ -f "$env_file" ]] || die "missing $env_file; copy lab.example.env to lab.local.env and edit it"
 # shellcheck source=/dev/null
@@ -54,10 +56,10 @@ if [[ -n "$ssh_pass" ]]; then
 	ssh_cmd=("$sshpass_bin" -e "${ssh_cmd[@]}")
 fi
 
-echo "provisioning $target at $ssh_user@$ssh_host:$ssh_port"
+echo "provisioning $target at $ssh_user@$ssh_host:$ssh_port (debug method: $debug_method)"
 
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" -t "$ssh_user@$ssh_host" \
-	"TARGET_OS='$target_os' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' bash -s" <<'REMOTE'
+	"TARGET_OS='$target_os' DEBUG_METHOD='$debug_method' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$sudo_pass_b64' DEBUG_MAXCPUS='${DEBUG_MAXCPUS:-}' bash -s" <<'REMOTE'
 set -euo pipefail
 
 sudo_run() {
@@ -111,7 +113,26 @@ fi
 
 grub_file=/etc/default/grub
 current="$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$grub_file" | head -1)"
-for arg in "kgdboc=${KGDB_TTY},${KGDB_BAUD}" "nokaslr" "sysrq_always_enabled=1"; do
+# Strip any prior values for the keys we manage so reruns with changed values
+# replace rather than append. kgdboc and sysrq_always_enabled are also stripped
+# so switching from kgdb to qemu mode removes them.
+current="$(printf '%s' "$current" | sed -E 's/(^| )(kgdboc=|maxcpus=|sysrq_always_enabled=)[^ ]*//g; s/  */ /g; s/^ +//; s/ +$//')"
+
+# nokaslr is required in both modes so vmlinux symbols line up with running addresses.
+args=("nokaslr")
+
+# kgdb mode also needs an in-kernel debugger channel (kgdboc) and sysrq enabled
+# so users can trigger a halt with "echo g > /proc/sysrq-trigger" — there is no
+# longer a kgdb_breakpoint() in the module to halt on insmod. qemu mode skips
+# both: the hypervisor stub halts the vCPU directly.
+if [[ "$DEBUG_METHOD" == "kgdb" ]]; then
+	args+=("kgdboc=${KGDB_TTY},${KGDB_BAUD}" "sysrq_always_enabled=1")
+fi
+
+if [[ -n "${DEBUG_MAXCPUS:-}" ]]; then
+	args+=("maxcpus=${DEBUG_MAXCPUS}")
+fi
+for arg in "${args[@]}"; do
 	case " $current " in *" $arg "*) ;; *) current="${current:+$current }$arg" ;; esac
 done
 
