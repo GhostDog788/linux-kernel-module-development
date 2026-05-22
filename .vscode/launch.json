@@ -1,24 +1,8 @@
 {
   "version": "0.2.0",
   "configurations": [
-    {
-      "name": "Kernel: Debug",
-      "type": "gdb",
-      "request": "attach",
-      "executable": "${workspaceFolder}/.gdb/current-vmlinux",
-      "target": "127.0.0.1:1234",
-      "remote": true,
-      "cwd": "${workspaceFolder}",
-      "preLaunchTask": "Kernel: Deploy Debug",
-      "valuesFormatting": "parseText",
-      "autorun": [
-        "source ${workspaceFolder}/.gdb/current-debug-attached.gdb",
-        "hbreak chuck_device_register",
-        "continue"
-      ]
-    },
-    {
-      "name": "Kernel: Debug (cppdbg, slow on thread enum)",
+        {
+      "name": "Kernel: Cppdbg Debug",
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}/.gdb/current-vmlinux",
@@ -36,6 +20,20 @@
       ],
       "launchCompleteCommand": "exec-continue",
       "externalConsole": false
+    },
+    {
+      "name": "Kernel: Native Debug",
+      "type": "gdb",
+      "request": "attach",
+      "executable": "${workspaceFolder}/.gdb/current-vmlinux",
+      "target": "127.0.0.1:1234",
+      "remote": true,
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Kernel: Deploy Debug",
+      "valuesFormatting": "parseText",
+      "autorun": [
+        "source ${workspaceFolder}/.gdb/current-debug-attached.gdb",
+      ]
     }
   ]
 }
