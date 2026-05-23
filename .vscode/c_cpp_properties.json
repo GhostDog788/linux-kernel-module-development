@@ -41,5 +41,10 @@
         "${workspaceFolder}/.kernel-cache/current/build/include/linux/compiler_types.h"
       ]
     }
+  ],
+  "_notes": [
+    "KBUILD_MODNAME is a placeholder; the actual value at compile time is your module's real name. IntelliSense only needs the macro to resolve, not match exactly.",
+    "ubuntu/include is Ubuntu-kernel-specific (where the distro's extra headers live); on non-Ubuntu kernels VS Code silently ignores it.",
+    "All paths under .kernel-cache/current/ resolve only after scripts/02-setup-host-build.sh has run. Before that, expect <linux/...> include squiggles."
   ]
 }

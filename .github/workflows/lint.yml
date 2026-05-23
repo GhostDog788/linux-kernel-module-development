@@ -1,0 +1,50 @@
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  shellcheck:
+    name: shellcheck + bash -n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: bash -n (syntax check)
+        run: |
+          for f in scripts/lib/*.sh scripts/0*.sh; do
+            echo "::group::bash -n $f"
+            bash -n "$f"
+            echo "::endgroup::"
+          done
+
+      - name: shellcheck
+        run: shellcheck -x scripts/lib/common.sh scripts/0*.sh
+
+  json:
+    name: validate JSON
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: validate .vscode/*.json
+        run: |
+          for f in .vscode/*.json; do
+            echo "::group::python -m json.tool $f"
+            python3 -m json.tool "$f" > /dev/null
+            echo "::endgroup::"
+          done
+
+  makefile:
+    name: Makefile syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: make help (dry-parse)
+        run: make help

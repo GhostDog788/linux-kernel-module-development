@@ -29,12 +29,31 @@ INTERMEDIATE_DIR ?= $(BUILD_ROOT)/intermediate/$(BUILD_ID)
 ARTIFACT_DIR     ?= $(BUILD_ROOT)/artifacts/$(BUILD_ID)
 MODULE_DIR       ?= $(CURDIR)/module
 
-EXTRA_CCFLAGS ?= -g -DDEBUG
+EXTRA_CCFLAGS  ?= -g -DDEBUG
 KCFLAGS_INJECT := -ffile-prefix-map=$(INTERMEDIATE_DIR)=$(MODULE_DIR) $(EXTRA_CCFLAGS)
 
-.PHONY: all modules prepare-build clean
+.PHONY: all modules prepare-build clean help
 
 all: modules
+
+help:
+	@echo "Top-level lab Makefile."
+	@echo ""
+	@echo "Normally invoked by scripts/03-build-module.sh <target>, which sets"
+	@echo "KDIR, BUILD_ID, INTERMEDIATE_DIR, and ARTIFACT_DIR to per-target paths."
+	@echo ""
+	@echo "Targets:"
+	@echo "  modules         build module/ against KDIR (default)"
+	@echo "  clean           remove intermediate and artifact dirs for BUILD_ID"
+	@echo "  prepare-build   stage module/ into INTERMEDIATE_DIR (internal)"
+	@echo ""
+	@echo "Vars (auto-resolved when .kernel-cache/current points at a target):"
+	@echo "  MODULE_DIR        $(MODULE_DIR)"
+	@echo "  KDIR              $(KDIR)"
+	@echo "  BUILD_ID          $(BUILD_ID)"
+	@echo "  INTERMEDIATE_DIR  $(INTERMEDIATE_DIR)"
+	@echo "  ARTIFACT_DIR      $(ARTIFACT_DIR)"
+	@echo "  EXTRA_CCFLAGS     $(EXTRA_CCFLAGS)  (appended to KCFLAGS)"
 
 modules: prepare-build
 	$(MAKE) -C "$(KDIR)" M="$(INTERMEDIATE_DIR)" KCFLAGS="$(KCFLAGS_INJECT)" modules
@@ -42,7 +61,9 @@ modules: prepare-build
 	@set -e; \
 	kos=$$(find "$(INTERMEDIATE_DIR)" -maxdepth 2 -name '*.ko' -type f); \
 	if [ -z "$$kos" ]; then \
-		echo "no .ko produced under $(INTERMEDIATE_DIR)" >&2; exit 1; \
+		echo "Makefile: no .ko produced under $(INTERMEDIATE_DIR);" >&2; \
+		echo "  check the Kbuild output above for compile errors." >&2; \
+		exit 1; \
 	fi; \
 	for ko in $$kos; do \
 		name=$$(basename "$$ko"); \
@@ -50,17 +71,23 @@ modules: prepare-build
 		echo "built $(ARTIFACT_DIR)/$$name"; \
 	done
 
-# Mirror module/ into INTERMEDIATE_DIR as a tree of absolute symlinks so
-# Kbuild's M= sees the user's sources in a writeable scratch dir without
-# polluting module/. `cp -as` is GNU coreutils; it recursively creates dirs
-# and symlinks each file. Re-running is safe because we wipe the symlink
-# scaffolding first.
+# Mirror $(MODULE_DIR) into $(INTERMEDIATE_DIR) as a tree of absolute
+# symlinks so Kbuild's `M=` sees the user's sources in a writeable scratch
+# dir without polluting module/. `cp -as` is GNU coreutils; it recursively
+# creates dirs and symlinks each file. Re-running is idempotent because we
+# wipe the symlink scaffolding first.
 prepare-build:
 	@if [ ! -e "$(MODULE_DIR)/Makefile" ] && [ ! -e "$(MODULE_DIR)/Kbuild" ]; then \
-		echo "no Makefile or Kbuild under $(MODULE_DIR)" >&2; \
-		echo "see $(MODULE_DIR)/README.md for the expected layout" >&2; \
+		echo "Makefile: no Makefile or Kbuild under $(MODULE_DIR);" >&2; \
+		echo "  drop your kernel module project there (see $(MODULE_DIR)/README.md)" >&2; \
+		echo "  or try the example: cp -r examples/chuck_norise/. module/" >&2; \
 		exit 1; \
 	fi
+	@cp --help 2>&1 | grep -q -- '--symbolic-link' || { \
+		echo "Makefile: GNU 'cp' (with --symbolic-link, --archive) is required;" >&2; \
+		echo "  the lab targets Debian-based hosts. On macOS: brew install coreutils, then re-run with CP=gcp." >&2; \
+		exit 1; \
+	}
 	@mkdir -p "$(INTERMEDIATE_DIR)"
 	@find "$(INTERMEDIATE_DIR)" -depth -type l -delete
 	@find "$(INTERMEDIATE_DIR)" -depth -type d -empty -not -path "$(INTERMEDIATE_DIR)" -delete

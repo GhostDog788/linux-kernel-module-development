@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
+# Build module/ against the synced headers for <target>.
+#
+# Driven by the top-level Makefile, which stages module/ into
+# build/intermediate/<target>/<kernel>/ and runs Kbuild from there with
+# -ffile-prefix-map injected via KCFLAGS. Result is one .ko under
+# build/artifacts/<target>/<kernel>/. The module name is whatever the user's
+# obj-m declares; the lab does not need to know it.
 set -euo pipefail
 
 target="${1:-}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/common.sh
 source "$repo_root/scripts/lib/common.sh"
 validate_target "$target" "usage: $0 <target>"
 
@@ -10,24 +18,18 @@ cache_dir="$repo_root/.kernel-cache/$target"
 kernel_file="$cache_dir/kernel.release"
 kdir="$cache_dir/build"
 
-if [[ ! -f "$kernel_file" || ! -d "$kdir" ]]; then
-	echo "missing kernel cache for $target" >&2
-	echo "run scripts/02-setup-host-build.sh $target first" >&2
-	exit 1
-fi
+[[ -f "$kernel_file" && -d "$kdir" ]] ||
+	die "missing kernel cache for $target; run: scripts/02-setup-host-build.sh $target"
 
 module_dir="$repo_root/module"
-if [[ ! -e "$module_dir/Makefile" && ! -e "$module_dir/Kbuild" ]]; then
-	echo "no Makefile or Kbuild under $module_dir" >&2
-	echo "drop your module project under module/ (see module/README.md)" >&2
-	exit 1
-fi
+[[ -e "$module_dir/Makefile" || -e "$module_dir/Kbuild" ]] ||
+	die "no Makefile or Kbuild under $module_dir; drop your module project there (see $module_dir/README.md), or try the example: cp -r examples/chuck_norise/. module/"
 
 kernel="$(<"$kernel_file")"
 intermediate_dir="$repo_root/build/intermediate/$target/$kernel"
 artifact_dir="$repo_root/build/artifacts/$target/$kernel"
 
-echo "building module under $module_dir for $target kernel $kernel"
+echo "building $module_dir for $target kernel $kernel"
 make -C "$repo_root" \
 	KDIR="$kdir" \
 	BUILD_ID="$target/$kernel" \
@@ -37,10 +39,8 @@ make -C "$repo_root" \
 	clean modules
 
 mapfile -t kos < <(find "$artifact_dir" -maxdepth 1 -name '*.ko' -type f | sort)
-if [[ ${#kos[@]} -eq 0 ]]; then
-	echo "build produced no .ko under $artifact_dir" >&2
-	exit 1
-fi
+[[ ${#kos[@]} -gt 0 ]] || die "build produced no .ko under $artifact_dir; check the make output above"
+
 for ko in "${kos[@]}"; do
 	echo "built $ko"
 done
