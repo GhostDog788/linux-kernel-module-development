@@ -49,13 +49,27 @@ path rewriting, uploading, loading, and symbol discovery on the target.
 ## Try the example
 
 ```bash
-cp -r examples/chuck_norise/. module/
+make use-example NAME=chuck_norise
 ```
 
-Then build and debug as in the top-level `README.md`.
+Then build and debug as in the top-level `README.md`. To reset:
+
+```bash
+make clean-module
+```
 
 ## Replacing the example with your own module
 
-Delete everything under `module/` except this README (or replace this
-README too — the lab does not depend on it). Drop your project in. Edit
-your `Makefile` to set `obj-m`, `<name>-y`, and `ccflags-y`. Rebuild.
+Run `make clean-module`, then drop your project in. Edit your `Makefile`
+to set `obj-m`, `<name>-y`, and `ccflags-y`. Rebuild.
+
+## One caveat: no symlinks inside `module/`
+
+The lab stages your sources into `build/intermediate/<target>/<kernel>/`
+as a tree of absolute symlinks (`cp -as`) and then runs Kbuild from
+there. If `module/` contains its OWN symlinks, the staged copy ends up
+with symlinks pointing at the original symlinks — Kbuild will still find
+the files, but the DWARF prefix-map remap (which assumes source files
+live under `module/`) may not produce the paths your IDE expects. Keep
+`module/` symlink-free, or copy in real files for any external sources
+you depend on.

@@ -163,14 +163,24 @@ load_and_discover_symbols() {
 	echo "loading $module_name on $target (debug_delay_ms=$debug_delay_ms)"
 	lab_ssh_sudo "rmmod '$module_name' >/dev/null 2>&1 || true"
 	# Background insmod on the target so we can poll /sys/module/.../sections
-	# in parallel with the module's debug_delay_ms sleep. `& sleep 1` keeps
-	# the SSH session open just long enough for sudo to read the password
-	# from stdin and exec into nohup; without it, ssh can close before sudo
-	# finishes authenticating and the load silently aborts. The orphaned
-	# nohup+sh+insmod chain survives session exit (non-interactive bash
-	# doesn't huponexit). The `|| insmod ...` falls back when the module
-	# doesn't declare a debug_delay_ms parameter.
-	lab_ssh_sudo "nohup sh -c 'insmod \"$remote_module\" debug_delay_ms=\"$debug_delay_ms\" 2>/dev/null || insmod \"$remote_module\"' > '$LAB_REMOTE_DIR/insmod.log' 2>&1 & sleep 1"
+	# in parallel with the module's debug_delay_ms sleep.
+	#
+	# Three subtleties:
+	#   - `<&0` keeps sudo's stdin attached to the SSH-inherited pipe (where
+	#     the password arrives). Non-job-control bash automatically redirects
+	#     backgrounded processes' stdin to /dev/null UNLESS the command has
+	#     its own stdin redirection — without `<&0`, sudo would see EOF
+	#     instead of the password and silently fail to authenticate.
+	#   - `& sleep 1` keeps the SSH session open long enough for sudo to
+	#     read the password and exec into nohup. The sleep is short because
+	#     sudo authentication is fast; if SSH closed earlier the in-flight
+	#     password write could be lost.
+	#   - The orphaned nohup+sh+insmod chain survives session exit because
+	#     non-interactive bash doesn't huponexit.
+	#
+	# The `|| insmod ...` falls back when the module doesn't declare a
+	# debug_delay_ms parameter (the kv arg would otherwise reject with EINVAL).
+	lab_ssh_sudo "nohup sh -c 'insmod \"$remote_module\" debug_delay_ms=\"$debug_delay_ms\" 2>/dev/null || insmod \"$remote_module\"' > '$LAB_REMOTE_DIR/insmod.log' 2>&1 <&0 & sleep 1"
 
 	echo "polling /sys/module/$module_name/sections/ (timeout ${insmod_wait_secs}s)"
 
@@ -303,6 +313,7 @@ ln -sfn "$target-$debug_method-attached.gdb" "$gdb_dir/current-debug-attached.gd
 ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 
 echo
-echo "ready to attach GDB at $debug_endpoint"
+echo "ready. GDB endpoint: $debug_endpoint"
 echo "  gdb script:  $gdb_file"
 echo "  loader log:  $loader_log"
+echo "next: F5 in VS Code (Kernel: cppdbg) — or: gdb -tui $vmlinux -x $gdb_file"

@@ -170,12 +170,21 @@ lab_ssh() {
 # (NOPASSWD sudo or sudo configured for passwordless), the empty string is
 # piped and sudo proceeds without prompting.
 #
+# Why `-k`: without it, if sudo has cached credentials from an earlier
+# invocation (e.g. `scripts/00-check-target.sh` just ran, or the user did
+# `sudo` on the target within the last 5 min), `sudo -S` skips the stdin
+# read entirely. The piped password then leaks into whatever inherits
+# stdin from sudo — for `sudo bash -s`, the password line becomes bash's
+# first script line and you get `bash: line 1: a: command not found`.
+# `-k` ignores the cache for THIS invocation only; it does NOT invalidate
+# the user's existing sudo timestamp.
+#
 # Callers that need to feed their own stdin to the remote command (e.g.
 # rsync) should use `lab_rsync_from` / scp helpers instead — those take a
 # different path that doesn't compete for stdin.
 lab_ssh_sudo() {
 	printf '%s\n' "$LAB_SUDO_PASS" |
-		SSHPASS="$LAB_SSH_PASS" "${LAB_SSH_CMD[@]}" "$LAB_SSH_TARGET" "sudo -S -p '' $*"
+		SSHPASS="$LAB_SSH_PASS" "${LAB_SSH_CMD[@]}" "$LAB_SSH_TARGET" "sudo -k -S -p '' $*"
 }
 
 # Copy a local file to the target. The remote path is absolute.
@@ -198,17 +207,25 @@ lab_rsync_from() {
 
 # --- Preflight ------------------------------------------------------------
 
-# Fast, non-mutating connection check. Verifies SSH reachable, sudo works.
+# Fast, non-mutating connection check. Verifies SSH reachable, and (by
+# default) that sudo works. Pass `--no-sudo` to skip the sudo test — useful
+# in `scripts/01-provision-target.sh`, which a fresh user might be running
+# *to* configure sudo for the first time.
+#
 # Called at the top of 01/02/04 so failures surface before any real work.
-# `scripts/00-check-target.sh` calls a longer-form report on top of this.
+# `scripts/00-check-target.sh` runs a longer-form report on top of this.
+# shellcheck disable=SC2120  # arg is optional (--no-sudo); callers without it are intentional.
 lab_check_connection() {
+	local check_sudo=1
+	[[ "${1:-}" == "--no-sudo" ]] && check_sudo=0
+
 	if ! lab_ssh 'true' 2>/dev/null; then
 		die "cannot reach $LAB_SSH_TARGET over ssh (port $LAB_SSH_PORT).
 - check TARGET_SSH_HOST/PORT/USER for '$LAB_TARGET' in lab.local.env
 - if the VM is up, try by hand: ssh -p $LAB_SSH_PORT $LAB_SSH_TARGET
 - if you're using passwords, confirm TARGET_SSH_PASS[$LAB_TARGET] is set"
 	fi
-	if ! lab_ssh_sudo 'true' 2>/dev/null; then
+	if (( check_sudo )) && ! lab_ssh_sudo 'true' 2>/dev/null; then
 		die "ssh reaches $LAB_SSH_TARGET but sudo doesn't work there.
 - check TARGET_SUDO_PASS[$LAB_TARGET] in lab.local.env (defaults to TARGET_SSH_PASS)
 - on the target, confirm: sudo -n -v  (or run sudo by hand once to cache creds)

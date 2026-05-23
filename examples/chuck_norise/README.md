@@ -13,15 +13,16 @@ userspace buffer" routine.
 ## Use it as a template
 
 The repo's build pipeline operates on whatever lives under `module/` at the
-repo root. To try this example end-to-end, copy it into place:
+repo root. To try this example end-to-end, copy it into place from the
+repo root:
 
 ```bash
-cp -r examples/chuck_norise/. module/
+make use-example NAME=chuck_norise
 ```
 
-Then run the normal lab flow from the repo root: `scripts/01-...` through
-`scripts/04-...`, or press F5 in VS Code. After the module loads on the
-target VM:
+Then run the normal lab flow (`scripts/00-...` through `scripts/04-...`,
+or press F5 in VS Code — see the top-level [README](../../README.md) for
+the full quickstart). After the module loads on the target VM:
 
 ```bash
 head -c 10 /dev/chuck_norise   # prints "chuck nori"

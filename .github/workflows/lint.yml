@@ -1,4 +1,4 @@
-name: lint
+name: ci
 
 on:
   push:
@@ -48,3 +48,67 @@ jobs:
 
       - name: make help (dry-parse)
         run: make help
+
+  build:
+    name: build example module against runner kernel (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Surface drift across LTS kernels. ubuntu-22.04 ships 5.15; 24.04 ships 6.8.
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install host kernel headers + build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            bc bison flex libelf-dev libssl-dev \
+            "linux-headers-$(uname -r)"
+
+      - name: use the example module
+        run: make use-example NAME=chuck_norise
+
+      - name: build via top-level Makefile (default target)
+        # KDIR defaults to /lib/modules/$(uname -r)/build when there's no
+        # .kernel-cache/current, so this exercises the full prepare-build +
+        # KCFLAGS pipeline against a real (the runner's) kernel.
+        run: make modules
+
+      - name: assert a .ko was produced
+        run: |
+          set -e
+          shopt -s nullglob
+          kos=(build/artifacts/*/*/*.ko)
+          if [ "${#kos[@]}" -eq 0 ]; then
+            echo "::error::no .ko produced under build/artifacts/"
+            ls -R build/ || true
+            exit 1
+          fi
+          for ko in "${kos[@]}"; do
+            echo "built $ko ($(stat -c %s "$ko") bytes)"
+            file "$ko"
+          done
+
+      - name: verify DWARF prefix-map rewrote paths back to module/
+        # The whole point of -ffile-prefix-map is that DWARF references your
+        # source under module/<...>.c, not build/intermediate/<...>.c. If a
+        # change to the Makefile breaks the injection, this catches it.
+        run: |
+          set -e
+          ko=$(find build/artifacts -name '*.ko' | head -1)
+          if objdump --dwarf=decodedline "$ko" 2>/dev/null \
+              | grep -qE '/build/intermediate/'; then
+            echo "::error::DWARF still references build/intermediate/ — prefix-map broken"
+            objdump --dwarf=decodedline "$ko" 2>/dev/null | grep -E '/build/intermediate/' | head
+            exit 1
+          fi
+          echo "ok: DWARF paths point at module/"
+
+      - name: clean-module resets cleanly
+        run: |
+          make clean-module
+          ls module/
+          [ "$(ls module/)" = "README.md" ] || { echo "::error::clean-module did not reduce module/ to just README.md"; exit 1; }

@@ -144,7 +144,8 @@ esac
 
 echo
 if [[ $failures -eq 0 ]]; then
-	echo "all checks passed; ready to run: scripts/01-provision-target.sh $target <method> [--debug-symbols]"
+	echo "all checks passed."
+	echo "next: scripts/01-provision-target.sh $target <method> [--debug-symbols]"
 else
 	echo "$failures check(s) FAILED; resolve before running scripts/01."
 	exit 1

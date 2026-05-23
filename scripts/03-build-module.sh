@@ -23,7 +23,7 @@ kdir="$cache_dir/build"
 
 module_dir="$repo_root/module"
 [[ -e "$module_dir/Makefile" || -e "$module_dir/Kbuild" ]] ||
-	die "no Makefile or Kbuild under $module_dir; drop your module project there (see $module_dir/README.md), or try the example: cp -r examples/chuck_norise/. module/"
+	die "no Makefile or Kbuild under $module_dir; drop your module project there (see $module_dir/README.md), or try the example: make use-example NAME=chuck_norise"
 
 kernel="$(<"$kernel_file")"
 intermediate_dir="$repo_root/build/intermediate/$target/$kernel"
@@ -44,3 +44,4 @@ mapfile -t kos < <(find "$artifact_dir" -maxdepth 1 -name '*.ko' -type f | sort)
 for ko in "${kos[@]}"; do
 	echo "built $ko"
 done
+echo "next: scripts/04-deploy-debug-vscode.sh $target <kgdb|qemu>"

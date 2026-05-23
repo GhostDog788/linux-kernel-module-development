@@ -20,7 +20,6 @@ Module.symvers
 modules.order
 
 # IDE / editor noise.
-compile_commands.json
 .vscode/ipch/
 .codex
 .claude/
@@ -29,6 +28,4 @@ compile_commands.json
 # out of the public repo so workflow guidance stays separate from user docs).
 CLAUDE.md
 session.md
-
-# Stray scratch.
-kernel.gdb
+todo.md

@@ -28,14 +28,17 @@ code.
 ## Quickstart
 
 You need a **Debian-based dev host** (Debian, Ubuntu, WSL Ubuntu, …) and
-at least one **Ubuntu target VM** reachable over SSH. Five steps from a
-fresh clone to a stopped breakpoint:
+at least one **Ubuntu target VM** reachable over SSH. From fresh clone
+to a stopped breakpoint:
 
 ```bash
 # 0. clone + configure
 git clone <this-repo> kmod-debug-lab && cd kmod-debug-lab
 cp lab.example.env lab.local.env
 $EDITOR lab.local.env            # set TARGET_SSH_*, endpoints, etc.
+
+# 0.5 (optional) sanity-check the target before changing anything on it
+./scripts/00-check-target.sh server qemu
 
 # 1. one-time target setup (installs headers, vmlinux dbg, kernel source)
 ./scripts/01-provision-target.sh server qemu --debug-symbols
@@ -45,7 +48,7 @@ $EDITOR lab.local.env            # set TARGET_SSH_*, endpoints, etc.
 ./scripts/02-setup-host-build.sh server
 
 # 3. try the example module (replace with your own when ready)
-cp -r examples/chuck_norise/. module/
+make use-example NAME=chuck_norise
 ./scripts/03-build-module.sh server
 
 # 4. deploy + load on the target
@@ -63,21 +66,29 @@ bind. You're stepping through kernel code from your module.
 ## How the pieces fit
 
 ```
-module/                        your module project (Makefile + sources)
-examples/chuck_norise/         worked example you can copy into module/
+module/                              your module project (Makefile + sources)
+examples/chuck_norise/               worked example; copy into module/ with `make use-example`
 
-scripts/01-provision-target.sh target-side: install headers, vmlinux dbg, source, GRUB args
-scripts/02-setup-host-build.sh dev-host: sync headers + vmlinux + kernel source into .kernel-cache/
-scripts/03-build-module.sh     dev-host: build module/ via Kbuild against the synced headers
-scripts/04-deploy-debug-vscode.sh   dev-host: upload, insmod, write .gdb/<target>-<method>.gdb
+scripts/00-check-target.sh           non-mutating preflight: ssh / sudo / headers / vmlinux / endpoint
+scripts/01-provision-target.sh       target-side: install headers, vmlinux dbg, source, GRUB args
+                                     (also `--uninstall` to undo the GRUB args)
+scripts/02-setup-host-build.sh       dev-host: sync headers + vmlinux + kernel source into .kernel-cache/
+scripts/03-build-module.sh           dev-host: build module/ via Kbuild against the synced headers
+scripts/04-deploy-debug-vscode.sh    dev-host: upload, insmod, write .gdb/<target>-<method>.gdb
+scripts/lib/common.sh                shared bash helpers (lab_ssh, lab_ssh_sudo, lab_rsync_from, …)
 
-.kernel-cache/<target>/        per-target build/source/vmlinux cache (gitignored)
-build/                         per-target intermediate + final .ko (gitignored)
-.gdb/                          generated GDB init files (gitignored, regenerated on F5)
+.kernel-cache/<target>/              per-target build/source/vmlinux cache (gitignored)
+build/                               per-target intermediate + final .ko (gitignored)
+.gdb/                                generated GDB init files (gitignored, regenerated on F5)
 
-host/                          optional helpers for VMware-on-Windows users
-lab.example.env -> lab.local.env  per-machine config (gitignored copy)
+host/                                optional helpers for VMware-on-Windows users
+lab.example.env -> lab.local.env     per-machine config (gitignored copy)
 ```
+
+Top-level `Makefile` exposes a few non-build targets too:
+`make use-example NAME=<name>` (copy `examples/<name>/` into `module/`),
+`make clean-module` (reset `module/` to just its placeholder README),
+`make help` (full var/target listing).
 
 The numbered scripts are designed to be run in order. After the one-time
 01 + 02 against a target, the inner loop is **03 → 04 → F5** (or just F5,
@@ -263,6 +274,22 @@ disassembly when stepping into kernel functions. Check
 
 ---
 
+## Undoing target-side changes
+
+Script 01 modifies the target's GRUB command line. To remove every boot
+arg the lab added (`nokaslr`, `kgdboc=...`, `sysrq_always_enabled=1`,
+`maxcpus=...`) and restore a clean kernel command line:
+
+```bash
+./scripts/01-provision-target.sh server --uninstall
+```
+
+This leaves installed packages alone — only the GRUB args are reverted.
+A timestamped backup of `/etc/default/grub` is left on the target
+(`/etc/default/grub.kmod-debug-lab.<timestamp>.bak`) for paranoid recovery.
+
+---
+
 ## Build outputs
 
 ```
@@ -325,6 +352,32 @@ and `C/C++: Reset IntelliSense Database` from the command palette.
 module either failed to load, or it's slow to init on the target. The
 loader log will show `insmod` output. Bump the timeout with
 `INSMOD_WAIT_SECS=60 ./scripts/04-... ...` if needed.
+
+**GDB shows `Cannot access memory at address …` when stepping into the
+kernel.** Either `vmlinux` is missing (re-run `scripts/01-... --debug-symbols`
+then `scripts/02-...`) or the cached `vmlinux` belongs to a different
+kernel than the one running on the target. The latter is caught by
+script 04's stale-kernel guard, but if you bypassed it, re-sync.
+
+**Spaces in your repo path.** Clone to a path WITHOUT spaces. GDB's
+`set substitute-path FROM TO` splits on whitespace, so a `repo_root` like
+`/home/me/path with spaces/...` produces a substitute-path that gets
+parsed as four arguments and silently fails to remap module sources.
+Kbuild is also notoriously fragile with spaces in paths.
+
+---
+
+## Tool versions
+
+Tested with:
+
+- **Dev host:** Ubuntu 24.04, bash 5+, GNU coreutils, GDB ≥ 10, gcc 13.
+- **Target VM:** Ubuntu 22.04 / 24.04, kernel 5.15 / 6.8.
+- The `cp -as` recursive-symlink staging assumes GNU coreutils on the dev
+  host; macOS would need `brew install coreutils` and a `CP=gcp` override.
+- `set substitute-path` for kernel-source remapping needs GDB ≥ 7.5
+  (every supported distro ships much newer).
+- `-ffile-prefix-map` (DWARF rewriting) requires GCC ≥ 8 or Clang ≥ 7.
 
 ---
 

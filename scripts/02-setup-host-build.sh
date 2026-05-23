@@ -208,14 +208,25 @@ is_kernel_source_root() {
 	[[ -f "$1/Makefile" && -d "$1/init" && -f "$1/init/main.c" ]]
 }
 
+# Pick the source dir matching the live kernel's major.minor.patch when
+# possible (handles the case where multiple linux-source-X packages are
+# installed on the target). Fall back to the highest-versioned root.
+short_kver="$(printf '%s' "$kernel" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
 found_root=""
+matching_root=""
 while IFS= read -r mf; do
 	candidate="$(dirname "$mf")"
 	if is_kernel_source_root "$candidate"; then
-		found_root="$candidate"
-		break
+		# `sort -V` below means "first match" is also the highest version;
+		# remember the first hit, then prefer a kver-matching one if seen.
+		[[ -z "$found_root" ]] && found_root="$candidate"
+		if [[ -n "$short_kver" && "$candidate" == *"linux-source-$short_kver"* ]]; then
+			matching_root="$candidate"
+			break
+		fi
 	fi
-done < <(find "$usr_src_dir" -mindepth 1 -maxdepth 3 -name Makefile -path '*linux-source-*' 2>/dev/null | sort)
+done < <(find "$usr_src_dir" -mindepth 1 -maxdepth 3 -name Makefile -path '*linux-source-*' 2>/dev/null | sort -Vr)
+found_root="${matching_root:-$found_root}"
 
 if [[ -n "$found_root" ]]; then
 	rm -rf "$source_tree"
