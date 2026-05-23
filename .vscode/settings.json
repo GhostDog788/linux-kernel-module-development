@@ -1,21 +1,20 @@
 {
   "C_Cpp.default.configurationProvider": "",
   "C_Cpp.default.configurationName": "Linux kernel module - current",
-  "C_Cpp.default.compileCommands": "${workspaceFolder}/compile_commands.json",
-  "C_Cpp.default.compilerPath": "/usr/bin/gcc-13",
+  "C_Cpp.default.compileCommands": "",
+  "C_Cpp.default.compilerPath": "/usr/bin/gcc",
   "C_Cpp.default.cStandard": "gnu11",
   "C_Cpp.default.intelliSenseMode": "linux-gcc-x64",
   "C_Cpp.default.defines": [
     "__KERNEL__",
     "MODULE",
     "CC_USING_FENTRY",
-    "KBUILD_MODNAME=\"hello\"",
-    "KBUILD_BASENAME=\"hello\"",
-    "__KBUILD_MODNAME=kmod_hello"
+    "KBUILD_MODNAME=\"kmod\"",
+    "KBUILD_BASENAME=\"kmod\"",
+    "__KBUILD_MODNAME=kmod_kmod"
   ],
   "C_Cpp.default.includePath": [
-    "${workspaceFolder}/module/include",
-    "${workspaceFolder}/module/src",
+    "${workspaceFolder}/module/**",
     "${workspaceFolder}/.kernel-cache/current/build/include",
     "${workspaceFolder}/.kernel-cache/current/build/include/uapi",
     "${workspaceFolder}/.kernel-cache/current/build/include/generated",
