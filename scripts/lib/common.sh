@@ -6,9 +6,10 @@
 #   lab_*                             higher-level helpers; rely on globals
 #                                     populated by `lab_load_target`.
 #   LAB_*                             globals populated by `lab_load_target`.
-#                                     Scripts should call lab_ssh / lab_scp_to
-#                                     / lab_rsync_from rather than touching
-#                                     the underlying ssh/scp/sshpass binaries.
+#                                     Scripts should call lab_ssh / lab_ssh_sudo
+#                                     / lab_scp_to / lab_rsync_from rather than
+#                                     touching the underlying ssh/scp/sshpass
+#                                     binaries directly.
 #
 # Sourcing this file is side-effect-free. State is created when a script
 # calls `lab_load_target <target>` after sourcing `lab.local.env`.
@@ -91,12 +92,12 @@ lab_env_file() {
 #   LAB_TARGET              target name
 #   LAB_SSH_HOST/PORT/USER  raw connection details
 #   LAB_SSH_PASS            ssh password ("" when using keys)
-#   LAB_SUDO_PASS_B64       base64-encoded sudo password (for piping into sudo -S)
-#   LAB_REMOTE_DIR          target staging dir (with default)
+#   LAB_SUDO_PASS           sudo password ("" when sudo is passwordless / NOPASSWD)
+#   LAB_REMOTE_DIR          target staging dir (with per-user default)
 #   LAB_SSH_TARGET          "user@host" form for use in commands
-#   LAB_SSH_CMD             array, ready to invoke (includes sshpass wrapping)
-#   LAB_SCP_CMD             array, ready to invoke (includes sshpass wrapping)
-#   LAB_RSYNC_RSH           rsync -e value (includes sshpass wrapping)
+#   LAB_SSH_CMD             array, ready to invoke (includes sshpass + timeouts)
+#   LAB_SCP_CMD             array, ready to invoke (includes sshpass + timeouts)
+#   LAB_RSYNC_RSH           rsync -e value (includes sshpass + timeouts)
 lab_load_target() {
 	local target="$1"
 	target_is_configured "$target"
@@ -107,15 +108,14 @@ lab_load_target() {
 	LAB_SSH_PORT="$(target_cfg "$target" SSH_PORT)"
 	LAB_SSH_USER="$(target_require_cfg "$target" SSH_USER)"
 	LAB_SSH_PASS="$(target_cfg "$target" SSH_PASS)"
+	LAB_SUDO_PASS="$(target_cfg "$target" SUDO_PASS)"
 	LAB_REMOTE_DIR="$(target_cfg "$target" REMOTE_DIR)"
 
-	local sudo_pass
-	sudo_pass="$(target_cfg "$target" SUDO_PASS)"
-
 	LAB_SSH_PORT="${LAB_SSH_PORT:-22}"
-	sudo_pass="${sudo_pass:-$LAB_SSH_PASS}"
-	LAB_SUDO_PASS_B64="$(printf '%s' "$sudo_pass" | base64 -w0)"
-	LAB_REMOTE_DIR="${LAB_REMOTE_DIR:-/tmp/kmod-debug-lab}"
+	# Sudo password falls back to ssh password — common single-user dev case.
+	LAB_SUDO_PASS="${LAB_SUDO_PASS:-$LAB_SSH_PASS}"
+	# Per-user default so two devs on the same host don't collide on /tmp.
+	LAB_REMOTE_DIR="${LAB_REMOTE_DIR:-/tmp/kmod-debug-lab-$LAB_SSH_USER}"
 
 	local ssh_bin scp_bin sshpass_bin
 	ssh_bin="${SSH_BIN:-ssh}"
@@ -129,13 +129,22 @@ lab_load_target() {
 	LAB_SSH_TARGET="$LAB_SSH_USER@$LAB_SSH_HOST"
 
 	# LAB_SSH_CMD and LAB_SCP_CMD are flag-only — they do NOT include the
-	# target. Helpers (lab_ssh, lab_scp_to) and direct callers append the
-	# target themselves. This matters because ssh treats anything after the
-	# host as the remote command, so flags like `-t` must be inserted before
-	# the target.
-	LAB_SSH_CMD=("$ssh_bin" -o StrictHostKeyChecking=accept-new -p "$LAB_SSH_PORT")
-	LAB_SCP_CMD=("$scp_bin" -o StrictHostKeyChecking=accept-new -P "$LAB_SSH_PORT")
-	LAB_RSYNC_RSH="$ssh_bin -o StrictHostKeyChecking=accept-new -p $LAB_SSH_PORT"
+	# target. Helpers and direct callers append the target themselves so
+	# `ssh ... -t user@host cmd` works (anything after the host is treated
+	# as the remote command by ssh).
+	#
+	# ConnectTimeout fails fast (10s) if the target is unreachable instead
+	# of blocking for minutes. ServerAliveInterval keeps long-lived
+	# connections (e.g. the 30s symbol-discovery loop) from being dropped
+	# by NAT idle timers.
+	local ssh_opts=(
+		-o StrictHostKeyChecking=accept-new
+		-o ConnectTimeout=10
+		-o ServerAliveInterval=15
+	)
+	LAB_SSH_CMD=("$ssh_bin" "${ssh_opts[@]}" -p "$LAB_SSH_PORT")
+	LAB_SCP_CMD=("$scp_bin" "${ssh_opts[@]}" -P "$LAB_SSH_PORT")
+	LAB_RSYNC_RSH="$ssh_bin ${ssh_opts[*]} -p $LAB_SSH_PORT"
 	if [[ -n "$LAB_SSH_PASS" ]]; then
 		LAB_SSH_CMD=("$sshpass_bin" -e "${LAB_SSH_CMD[@]}")
 		LAB_SCP_CMD=("$sshpass_bin" -e "${LAB_SCP_CMD[@]}")
@@ -147,28 +156,26 @@ lab_load_target() {
 #
 # All of these require a prior `lab_load_target` call.
 
-# Emit a shell prefix that pipes the cached sudo password into `sudo -S`. Used
-# inside remote command strings, e.g.
-#   lab_ssh "$(lab_remote_sudo_prefix)cat /usr/lib/debug/boot/vmlinux-*"
-# When no password was configured, the prefix is plain `sudo `.
-lab_remote_sudo_prefix() {
-	if [[ -n "$LAB_SUDO_PASS_B64" ]]; then
-		printf "printf '%%s\\n' \"\$(printf '%%s' '%s' | base64 -d)\" | sudo -S " "$LAB_SUDO_PASS_B64"
-	else
-		printf "sudo "
-	fi
-}
-
-# Run a command on the target. Arguments after the function name are passed
-# through to ssh as the remote command (typically one quoted shell string).
+# Run a command on the target. Arguments are passed through to ssh as the
+# remote command (typically one quoted shell string). Inherits stdin from
+# the caller — handy when callers want to pipe data in (e.g. lab_ssh_sudo
+# pipes the sudo password).
 lab_ssh() {
 	SSHPASS="$LAB_SSH_PASS" "${LAB_SSH_CMD[@]}" "$LAB_SSH_TARGET" "$@"
 }
 
-# Run a command on the target with the sudo prefix prepended. Arguments are
-# concatenated into a single shell string after the prefix.
+# Run a command on the target as root. The sudo password reaches the remote
+# `sudo -S` via ssh's stdin, which means it never appears in any process's
+# argv on the target — `ps auxww` is clean. When LAB_SUDO_PASS is empty
+# (NOPASSWD sudo or sudo configured for passwordless), the empty string is
+# piped and sudo proceeds without prompting.
+#
+# Callers that need to feed their own stdin to the remote command (e.g.
+# rsync) should use `lab_rsync_from` / scp helpers instead — those take a
+# different path that doesn't compete for stdin.
 lab_ssh_sudo() {
-	lab_ssh "$(lab_remote_sudo_prefix)$*"
+	printf '%s\n' "$LAB_SUDO_PASS" |
+		SSHPASS="$LAB_SSH_PASS" "${LAB_SSH_CMD[@]}" "$LAB_SSH_TARGET" "sudo -S -p '' $*"
 }
 
 # Copy a local file to the target. The remote path is absolute.
@@ -179,11 +186,32 @@ lab_scp_to() {
 }
 
 # Rsync a remote path (file or dir) into a local destination. Extra rsync
-# args can be appended.
+# args can be appended — notably `--rsync-path='sudo rsync'` for paths only
+# root can read (vmlinux), and `--delete` for tree mirroring.
 lab_rsync_from() {
 	local remote_src="$1"
 	local local_dst="$2"
 	shift 2
 	SSHPASS="$LAB_SSH_PASS" "${RSYNC_BIN:-rsync}" -a -e "$LAB_RSYNC_RSH" "$@" \
 		"$LAB_SSH_TARGET:$remote_src" "$local_dst"
+}
+
+# --- Preflight ------------------------------------------------------------
+
+# Fast, non-mutating connection check. Verifies SSH reachable, sudo works.
+# Called at the top of 01/02/04 so failures surface before any real work.
+# `scripts/00-check-target.sh` calls a longer-form report on top of this.
+lab_check_connection() {
+	if ! lab_ssh 'true' 2>/dev/null; then
+		die "cannot reach $LAB_SSH_TARGET over ssh (port $LAB_SSH_PORT).
+- check TARGET_SSH_HOST/PORT/USER for '$LAB_TARGET' in lab.local.env
+- if the VM is up, try by hand: ssh -p $LAB_SSH_PORT $LAB_SSH_TARGET
+- if you're using passwords, confirm TARGET_SSH_PASS[$LAB_TARGET] is set"
+	fi
+	if ! lab_ssh_sudo 'true' 2>/dev/null; then
+		die "ssh reaches $LAB_SSH_TARGET but sudo doesn't work there.
+- check TARGET_SUDO_PASS[$LAB_TARGET] in lab.local.env (defaults to TARGET_SSH_PASS)
+- on the target, confirm: sudo -n -v  (or run sudo by hand once to cache creds)
+- consider configuring NOPASSWD for the lab user on long-lived dev targets"
+	fi
 }

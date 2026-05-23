@@ -62,6 +62,7 @@ apt_get install -y \
 # --- Discover the target's kernel + header layout -------------------------
 
 echo "[2/5] discovering target kernel"
+lab_check_connection
 kernel="$(lab_ssh 'uname -r')"
 echo "       target $target is running $kernel"
 
@@ -169,8 +170,12 @@ ln -s "usr-src/$build_name" "$build_dir"
 
 echo "[4/5] checking vmlinux debug image"
 if lab_ssh_sudo "test -r '$remote_vmlinux'"; then
-	echo "       copying $remote_vmlinux"
-	lab_ssh_sudo "cat '$remote_vmlinux'" > "$cache_dir/vmlinux"
+	# Use rsync over sudo: skips when unchanged, restartable, checksummed.
+	# Without this the cat-based fetch would silently corrupt vmlinux any
+	# time sudo printed anything unexpected to stdout or the SSH connection
+	# dropped mid-transfer (the file is ~415MB so the window is non-trivial).
+	echo "       rsync $remote_vmlinux -> ${cache_dir#"$repo_root"/}/vmlinux"
+	lab_rsync_from "$remote_vmlinux" "$cache_dir/vmlinux" --rsync-path='sudo rsync'
 else
 	rm -f "$cache_dir/vmlinux"
 	echo "       no vmlinux on target ($remote_vmlinux is missing)"

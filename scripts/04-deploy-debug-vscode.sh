@@ -63,6 +63,21 @@ vmlinux="$cache_dir/vmlinux"
     scripts/02-setup-host-build.sh $target"
 
 kernel="$(<"$kernel_file")"
+
+# Preflight: connection + sudo work, and the target is still running the
+# kernel we cached. If the target rebooted into a different kernel since
+# scripts/02 ran, vmlinux symbols won't match runtime addresses and GDB
+# would silently show wrong source lines.
+lab_check_connection
+live_kernel="$(lab_ssh 'uname -r')"
+if [[ "$live_kernel" != "$kernel" ]]; then
+	die "kernel mismatch: target is now running '$live_kernel' but cache has '$kernel'.
+- if the target was rebooted into a new kernel, re-sync:
+    scripts/01-provision-target.sh $target $debug_method --debug-symbols   # if you also need the new vmlinux
+    scripts/02-setup-host-build.sh $target
+- if you booted the wrong kernel, reboot back into $kernel"
+fi
+
 artifact_dir="$repo_root/build/artifacts/$target/$kernel"
 intermediate_dir="$repo_root/build/intermediate/$target/$kernel"
 module_dir="$repo_root/module"
@@ -99,15 +114,14 @@ rm -f "$symbols_file" "$loader_log"
 # accept queue and blocks fresh attaches. We best-effort kill any local gdb
 # process that holds a connection to the endpoint. Errors here never fail
 # the deploy — at worst the user has to `killall gdb` manually.
+#
+# `lsof -ti` is more robust than parsing `ss -ntp` output: it gives one PID
+# per line and won't break across iproute2 versions.
 free_debug_endpoint() {
-	command -v ss >/dev/null 2>&1 || return 0
+	command -v lsof >/dev/null 2>&1 || return 0
 	local host="${debug_endpoint%:*}" port="${debug_endpoint##*:}"
 	local pids
-	pids="$(ss -ntp 2>/dev/null \
-		| grep -F "$host:$port" \
-		| grep -oE 'pid=[0-9]+' \
-		| cut -d= -f2 \
-		| sort -u || true)"
+	pids="$(lsof -ti "@$host:$port" 2>/dev/null || true)"
 	local gdb_pids=()
 	local pid
 	for pid in $pids; do
@@ -129,6 +143,12 @@ remote_module="$LAB_REMOTE_DIR/$module_name.ko"
 echo "uploading $artifact -> $LAB_SSH_TARGET:$remote_module"
 lab_ssh "mkdir -p '$LAB_REMOTE_DIR'"
 lab_scp_to "$artifact" "$remote_module"
+# Verify the upload — a truncated .ko would silently insmod-fail with cryptic
+# "invalid module format" errors.
+local_size="$(stat -c %s "$artifact")"
+remote_size="$(lab_ssh "stat -c %s '$remote_module' 2>/dev/null" | tr -d '[:space:]')"
+[[ "$remote_size" == "$local_size" ]] ||
+	die "upload size mismatch: local $local_size bytes, remote ${remote_size:-missing} bytes; retry scripts/04 or check disk space on the target"
 
 # Load the module and discover the addresses /sys/module/<name>/sections/
 # exposes once it's live. The insmod runs inside a single nohup'd sh -c so
@@ -142,10 +162,15 @@ lab_scp_to "$artifact" "$remote_module"
 load_and_discover_symbols() {
 	echo "loading $module_name on $target (debug_delay_ms=$debug_delay_ms)"
 	lab_ssh_sudo "rmmod '$module_name' >/dev/null 2>&1 || true"
-	# nohup must wrap the sudo invocation so the load survives the SSH
-	# session closing; we keep the sudo prefix inline rather than going
-	# through lab_ssh_sudo here.
-	lab_ssh "nohup $(lab_remote_sudo_prefix)sh -c 'insmod \"$remote_module\" debug_delay_ms=\"$debug_delay_ms\" 2>/dev/null || insmod \"$remote_module\"' > '$LAB_REMOTE_DIR/insmod.log' 2>&1 &"
+	# Background insmod on the target so we can poll /sys/module/.../sections
+	# in parallel with the module's debug_delay_ms sleep. `& sleep 1` keeps
+	# the SSH session open just long enough for sudo to read the password
+	# from stdin and exec into nohup; without it, ssh can close before sudo
+	# finishes authenticating and the load silently aborts. The orphaned
+	# nohup+sh+insmod chain survives session exit (non-interactive bash
+	# doesn't huponexit). The `|| insmod ...` falls back when the module
+	# doesn't declare a debug_delay_ms parameter.
+	lab_ssh_sudo "nohup sh -c 'insmod \"$remote_module\" debug_delay_ms=\"$debug_delay_ms\" 2>/dev/null || insmod \"$remote_module\"' > '$LAB_REMOTE_DIR/insmod.log' 2>&1 & sleep 1"
 
 	echo "polling /sys/module/$module_name/sections/ (timeout ${insmod_wait_secs}s)"
 
@@ -183,7 +208,8 @@ load_and_discover_symbols() {
 				return 0
 			fi
 		fi
-		sleep 0.2
+		# No explicit sleep — each SSH round-trip already takes 0.3-1s, which
+		# is the right polling cadence.
 	done
 
 	rm -f "$tmp"

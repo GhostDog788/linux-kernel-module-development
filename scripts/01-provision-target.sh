@@ -46,6 +46,7 @@ esac
 
 symbols_blurb="${symbols:+, with debug symbols}"
 echo "provisioning $target at $LAB_SSH_TARGET:$LAB_SSH_PORT (debug method: $debug_method$symbols_blurb)"
+lab_check_connection
 
 SSHPASS="$LAB_SSH_PASS" "${LAB_SSH_CMD[@]}" -t "$LAB_SSH_TARGET" \
 	"TARGET_OS='$target_os' DEBUG_METHOD='$debug_method' KGDB_TTY='$kgdb_tty' KGDB_BAUD='$kgdb_baud' INSTALL_DEBUG_SYMBOLS='$symbols' SUDO_PASS_B64='$LAB_SUDO_PASS_B64' DEBUG_MAXCPUS='${DEBUG_MAXCPUS:-}' bash -s" <<'REMOTE'
