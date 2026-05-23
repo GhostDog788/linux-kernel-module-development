@@ -3,12 +3,8 @@
   "inputs": [
     {
       "id": "kernelTarget",
-      "type": "pickString",
-      "description": "Target profile",
-      "options": [
-        "desktop",
-        "server"
-      ],
+      "type": "promptString",
+      "description": "Target profile (one of the names in TARGETS in lab.local.env)",
       "default": "server"
     },
     {

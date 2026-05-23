@@ -34,7 +34,7 @@ debug_endpoint="$(target_require_cfg "$target" "$endpoint_key")"
 debug_delay_ms="${DEBUG_LOAD_DELAY_MS:-5000}"
 
 ssh_port="${ssh_port:-22}"
-remote_dir="${remote_dir:-/tmp/small-ko}"
+remote_dir="${remote_dir:-/tmp/kmod-debug-lab}"
 sudo_pass="${sudo_pass:-$ssh_pass}"
 sudo_pass_b64="$(printf '%s' "$sudo_pass" | base64 -w0)"
 
@@ -79,14 +79,24 @@ if [[ ! -f "$vmlinux" ]]; then
 fi
 
 kernel="$(<"$kernel_file")"
-artifact="$repo_root/build/artifacts/$target/$kernel/hello.ko"
+artifact_dir="$repo_root/build/artifacts/$target/$kernel"
 intermediate_dir="$repo_root/build/intermediate/$target/$kernel"
+module_dir="$repo_root/module"
 
-if [[ ! -f "$artifact" ]]; then
-	echo "missing $artifact" >&2
+mapfile -t artifacts < <(find "$artifact_dir" -maxdepth 1 -name '*.ko' -type f | sort)
+if [[ ${#artifacts[@]} -eq 0 ]]; then
+	echo "no .ko under $artifact_dir" >&2
 	echo "run scripts/03-build-module.sh $target first" >&2
 	exit 1
 fi
+if [[ ${#artifacts[@]} -gt 1 ]]; then
+	echo "expected exactly one .ko under $artifact_dir; found:" >&2
+	printf '  %s\n' "${artifacts[@]}" >&2
+	echo "the lab assumes a single obj-m per build" >&2
+	exit 1
+fi
+artifact="${artifacts[0]}"
+module_name="$(basename "$artifact" .ko)"
 
 gdb_dir="$repo_root/.gdb"
 mkdir -p "$gdb_dir"
@@ -98,7 +108,7 @@ loader_script="$gdb_dir/$target-$debug_method-loader.sh"
 
 rm -f "$symbols_file" "$loader_log" "$loader_script"
 
-remote_module="$remote_dir/hello.ko"
+remote_module="$remote_dir/$module_name.ko"
 remote_sudo="$(remote_sudo_prefix)"
 
 # Kill any local gdb processes that still hold a TCP connection to the debug
@@ -145,11 +155,8 @@ set disassemble-next-line on
 set tcp connect-timeout 60
 set remotetimeout 60
 set architecture i386:x86-64
-set substitute-path $intermediate_dir/src $repo_root/module/src
-set substitute-path $intermediate_dir/include $repo_root/module/include
-set substitute-path $intermediate_dir $repo_root/module
-directory $repo_root/module/src
-directory $repo_root/module/include
+set substitute-path $intermediate_dir $module_dir
+directory $module_dir
 symbol-file $vmlinux
 target remote $debug_endpoint
 source $symbols_file
@@ -171,6 +178,7 @@ ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 	printf '#!/usr/bin/env bash\n'
 	printf 'set -euo pipefail\n'
 	printf 'target=%q\n' "$target"
+	printf 'module_name=%q\n' "$module_name"
 	printf 'symbols_file=%q\n' "$symbols_file"
 	printf 'artifact=%q\n' "$artifact"
 	printf 'ssh_bin=%q\n' "$ssh_bin"
@@ -198,10 +206,17 @@ if [[ -n "$ssh_pass" ]]; then
 fi
 remote_sudo="$(remote_sudo_prefix)"
 
-echo "loading module on $target and discovering symbols"
-SSHPASS="$ssh_pass" "${ssh_cmd[@]}" "${remote_sudo}rmmod hello >/dev/null 2>&1 || true"
+echo "loading $module_name on $target and discovering symbols"
+SSHPASS="$ssh_pass" "${ssh_cmd[@]}" "${remote_sudo}rmmod '$module_name' >/dev/null 2>&1 || true"
+
+# debug_delay_ms is the lab's convention for "sleep this long in module_init so
+# the host has time to attach GDB and discover sections". Modules that declare
+# it as a module_param accept the kv argument; modules that don't will reject
+# insmod with -EINVAL on the unknown parameter. We try with the parameter and
+# fall back to a plain insmod, inside a single sh -c so the || chain runs
+# inside one backgrounded process.
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" \
-	"nohup ${remote_sudo}insmod '$remote_module' debug_delay_ms='$debug_delay_ms' > '$remote_dir/insmod.log' 2>&1 &"
+	"nohup ${remote_sudo}sh -c 'insmod \"$remote_module\" debug_delay_ms=\"$debug_delay_ms\" 2>/dev/null || insmod \"$remote_module\"' > '$remote_dir/insmod.log' 2>&1 &"
 
 tmp_sections="$(mktemp)"
 trap 'rm -f "$tmp_sections"' EXIT
@@ -210,7 +225,7 @@ section_list=".text .data .bss .rodata .init.text .exit.text .text.unlikely .rod
 deadline=$((SECONDS + 30))
 while ((SECONDS < deadline)); do
 	if SSHPASS="$ssh_pass" "${ssh_cmd[@]}" \
-		"${remote_sudo}sh -c 'for sec in $section_list; do path=/sys/module/hello/sections/\$sec; if [ -r \"\$path\" ]; then printf \"%s %s\n\" \"\$sec\" \"\$(cat \"\$path\")\"; fi; done'" \
+		"${remote_sudo}sh -c 'for sec in $section_list; do path=/sys/module/$module_name/sections/\$sec; if [ -r \"\$path\" ]; then printf \"%s %s\n\" \"\$sec\" \"\$(cat \"\$path\")\"; fi; done'" \
 		> "$tmp_sections"; then
 		text_addr="$(awk '$1 == ".text" { print $2 }' "$tmp_sections")"
 		if [[ -n "$text_addr" ]]; then
@@ -222,7 +237,7 @@ while ((SECONDS < deadline)); do
 			done < "$tmp_sections"
 			{
 				echo "$cmd"
-				echo "echo loaded hello.ko module symbols for $target\\n"
+				echo "echo loaded $module_name module symbols for $target\\n"
 			} > "$symbols_file"
 			echo "wrote module symbols to $symbols_file"
 			exit 0
@@ -231,7 +246,7 @@ while ((SECONDS < deadline)); do
 	sleep 0.2
 done
 
-echo "failed to discover /sys/module/hello/sections/.text within 30s"
+echo "failed to discover /sys/module/$module_name/sections/.text within 30s"
 exit 1
 LOADER
 } > "$loader_script"
@@ -239,4 +254,4 @@ chmod +x "$loader_script"
 "$loader_script" > "$loader_log" 2>&1
 
 echo "generated $gdb_file"
-echo "loaded module and wrote symbols; log: $loader_log"
+echo "loaded $module_name and wrote symbols; log: $loader_log"
