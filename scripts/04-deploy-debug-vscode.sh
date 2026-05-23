@@ -144,7 +144,45 @@ echo "uploading $artifact to $ssh_target:$remote_module"
 SSHPASS="$ssh_pass" "${ssh_cmd[@]}" "mkdir -p '$remote_dir'"
 SSHPASS="$ssh_pass" "${scp_cmd[@]}" "$artifact" "$ssh_target:$remote_module"
 
-cat > "$gdb_file" <<EOF
+# If we have a synced kernel source tree (from scripts/02 + provision with
+# --debug-symbols), try to map Ubuntu's build-time source prefix to our local
+# copy so GDB can show kernel source on step-into. We discover the prefix
+# dynamically by asking addr2line for the file/line of `start_kernel`, which
+# always lives at init/main.c in any Linux source tree — the prefix is
+# whatever comes before that suffix.
+kernel_src_link="$cache_dir/source"
+kernel_substitute_line=""
+kernel_directory_line=""
+if [[ -L "$kernel_src_link" || -d "$kernel_src_link" ]]; then
+	kernel_src_root="$(readlink -f "$kernel_src_link")"
+	kernel_directory_line="directory $kernel_src_root"
+	if command -v nm >/dev/null 2>&1 && command -v addr2line >/dev/null 2>&1; then
+		# `|| true` because pipefail + SIGPIPE: nm dumps every symbol in
+		# vmlinux (millions), awk's `exit` after the first match closes the
+		# pipe, nm gets SIGPIPE on its next write, and the pipeline exits
+		# 141. We still capture the address awk printed before exiting.
+		sym_addr="$(nm "$vmlinux" 2>/dev/null | awk 'NF==3 && $3=="start_kernel" {print $1; exit}' || true)"
+		if [[ -n "$sym_addr" ]]; then
+			sym_loc="$(addr2line -e "$vmlinux" "$sym_addr" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+			# Expected shape: <prefix>/init/main.c
+			build_prefix="${sym_loc%/init/main.c}"
+			if [[ -n "$build_prefix" && "$build_prefix" != "$sym_loc" ]]; then
+				kernel_substitute_line="set substitute-path $build_prefix $kernel_src_root"
+				echo "kernel source mapping: $build_prefix -> $kernel_src_root"
+			else
+				echo "warning: addr2line returned unexpected location for start_kernel: $sym_loc"
+			fi
+		else
+			echo "warning: could not find start_kernel in vmlinux; skipping kernel source remap"
+		fi
+	fi
+else
+	echo "note: $kernel_src_link missing; GDB will show kernel disassembly instead of source"
+	echo "      run scripts/01 with --debug-symbols then re-run scripts/02 to enable step-into-kernel"
+fi
+
+{
+	cat <<EOF
 set confirm off
 set pagination off
 set breakpoint pending on
@@ -157,10 +195,15 @@ set remotetimeout 60
 set architecture i386:x86-64
 set substitute-path $intermediate_dir $module_dir
 directory $module_dir
+EOF
+	[[ -n "$kernel_substitute_line" ]] && printf '%s\n' "$kernel_substitute_line"
+	[[ -n "$kernel_directory_line" ]] && printf '%s\n' "$kernel_directory_line"
+	cat <<EOF
 symbol-file $vmlinux
 target remote $debug_endpoint
 source $symbols_file
 EOF
+} > "$gdb_file"
 
 # Trimmed-down variant for IDEs that handle the gdb-side attach themselves
 # (Native Debug, cppdbg with miDebuggerServerAddress). The IDE has already
