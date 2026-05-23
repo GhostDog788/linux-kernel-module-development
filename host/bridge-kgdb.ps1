@@ -1,11 +1,27 @@
+# Generic VMware-Workstation-on-Windows bridge from a guest serial port (exposed
+# as a Windows named pipe) to a TCP listener that GDB connects to.
+#
+# This is the Windows-host side of the `kgdb` debug method when the hypervisor
+# is VMware Workstation. Configure a serial port in the VM as:
+#   Use named pipe   = \\.\pipe\<your-pipe-name>
+#   This end is the server
+#   The other end is an application
+#   Connect at power on
+#
+# Then run this script on the Windows host whenever you want to debug:
+#   .\bridge-kgdb.ps1 -PipeName kgdb-server -Port 5520
+#
+# The lab does not bundle target-specific defaults here on purpose; pipe names
+# and ports are user choices that should live in your own wrapper, in your VM
+# settings, or in your shell history. Match TARGET_DEBUG_ENDPOINT_KGDB[<target>]
+# in lab.local.env to the -ListenAddress:-Port you pass here.
+
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("desktop", "server")]
-    [string]$Target,
-
     [string]$PipeName,
 
-    [int]$Port = 0,
+    [Parameter(Mandatory = $true)]
+    [int]$Port,
 
     [string]$ListenAddress = "127.0.0.1",
 
@@ -13,25 +29,6 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-
-$Defaults = @{
-    desktop = @{
-        PipeName = "kgdb-desktop"
-        Port = 5510
-    }
-    server = @{
-        PipeName = "kgdb-server"
-        Port = 5520
-    }
-}
-
-if (-not $PipeName) {
-    $PipeName = $Defaults[$Target].PipeName
-}
-
-if ($Port -eq 0) {
-    $Port = $Defaults[$Target].Port
-}
 
 if ($PipeName -match '^\\\\[^\\]+\\pipe\\(.+)$') {
     $PipeName = $Matches[1]
@@ -49,7 +46,7 @@ function Close-Quietly($Resource) {
     }
 }
 
-Write-Host "Starting KGDB bridge for $Target"
+Write-Host "Starting KGDB bridge"
 Write-Host "  TCP:  ${ListenAddress}:${Port}"
 Write-Host "  Pipe: \\.\pipe\$PipeName"
 Write-Host "Press Ctrl+C to stop."

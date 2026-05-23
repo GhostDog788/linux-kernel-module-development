@@ -1,414 +1,286 @@
-# Ubuntu 24.04 Kernel Module Debug Lab
+# Linux Kernel Module Debug Lab
 
-This repo is a WSL-first lab for building a Linux kernel module and
-experimenting with source debugging on VMware Ubuntu 24.04 LTS Desktop and
-Server targets.
+A template for building and **source-debugging** out-of-tree Linux kernel
+modules against one or more target VMs. Drop your module under `module/`,
+point the lab at a target, press F5 — step through your code and into
+kernel code from VS Code or `gdb -tui`.
 
-The sample module builds as `hello.ko` and exposes `/dev/chuck_norise`. Reads
-repeat the exact string `chuck norise!`, preserving the file offset for each
-open file descriptor.
+What you get:
 
-## Quick Start
+- **One slot, any module.** `module/` is your project; the lab is generic.
+- **Per-target builds.** Cross-build the same source against multiple
+  target kernels without polluting your tree.
+- **Breakpoints just work.** `-ffile-prefix-map` is injected via `KCFLAGS`
+  so IDE breakpoints by absolute path bind to your real source files.
+- **Step into the kernel.** With `--debug-symbols`, the lab pulls down
+  `vmlinux` + kernel source and wires GDB `substitute-path` so you can
+  step from your module's read handler into `vfs_read`.
+- **Two debug methods.** In-kernel KGDB over serial (`kgdb`) and any
+  hypervisor GDB stub (`qemu`, also VMware's `debugStub`).
 
-1. Copy `lab.example.env` to `lab.local.env`.
-2. Fill in the SSH values for `desktop` and `server`. Fill in the debug
-   endpoint values too if you want to use F5 debugging.
-3. Provision each VM once, then reboot it:
+The repo ships with a worked example (`examples/chuck_norise/`) so you
+can run the full flow end-to-end before writing a line of module code.
 
-```bash
-./scripts/01-provision-target.sh desktop
-./scripts/01-provision-target.sh server
-```
+---
 
-4. Sync each target's kernel headers into WSL:
+## Quickstart
 
-```bash
-./scripts/02-setup-wsl-build.sh desktop
-./scripts/02-setup-wsl-build.sh server
-```
-
-5. Build from VS Code Remote-WSL with `Ctrl+Shift+B`.
-6. To try source debugging, configure one of the debug endpoint options below,
-   then choose `Kernel: Debug desktop` or `Kernel: Debug server` and press F5.
-
-## Building
-
-In VS Code Remote-WSL, `Ctrl+Shift+B` runs the default `Kernel: Build` task.
-The task prompts for `kernelTarget` and runs:
+You need a **Debian-based dev host** (Debian, Ubuntu, WSL Ubuntu) and at
+least one **Ubuntu target VM** reachable over SSH.
 
 ```bash
-./scripts/03-build-module.sh <desktop|server>
+# 0. clone + configure
+git clone <this-repo> kmod-debug-lab && cd kmod-debug-lab
+cp lab.example.env lab.local.env
+$EDITOR lab.local.env                                       # TARGET_SSH_*, endpoints, etc.
+
+# optional preflight (non-mutating)
+./scripts/00-check-target.sh server qemu
+
+# 1. target setup: headers, vmlinux dbg, kernel source (one-time)
+./scripts/01-provision-target.sh server qemu --debug-symbols
+# ...reboot the target VM so new GRUB args take effect...
+
+# 2. host setup: sync everything to .kernel-cache/server/ (one-time)
+./scripts/02-setup-host-build.sh server
+
+# 3. try the example (or skip and drop your own module under module/)
+make use-example NAME=chuck_norise
+./scripts/03-build-module.sh server
+
+# 4. deploy + load on the target
+./scripts/04-deploy-debug-vscode.sh server qemu
+
+# 5. open the repo in VS Code and press F5 ("Kernel: cppdbg")
+code .
 ```
 
-The built module is written to:
+Set a breakpoint in `module/src/hello.c` and one in `vfs_read` — both
+bind. You're stepping through kernel code from your module.
 
-```text
-build/artifacts/<target>/<kernel>/hello.ko
+After the one-time `01 + 02`, the inner loop is **03 → 04 → F5** (or
+just F5 — the launch's pre-task runs 04, and 03 if needed).
+
+---
+
+## Repo layout
+
+```
+module/                              your module project (Makefile + sources)
+examples/chuck_norise/               worked example; `make use-example` copies it into module/
+
+scripts/00-check-target.sh           preflight: ssh / sudo / headers / vmlinux / endpoint
+scripts/01-provision-target.sh       target-side: headers, vmlinux dbg, kernel source, GRUB args
+                                     (`--uninstall` to undo the GRUB args)
+scripts/02-setup-host-build.sh       dev-host: sync headers + vmlinux + source into .kernel-cache/
+scripts/03-build-module.sh           dev-host: build module/ against the synced headers
+scripts/04-deploy-debug-vscode.sh    dev-host: upload, insmod, write .gdb/<target>-<method>.gdb
+scripts/lib/common.sh                shared helpers (lab_ssh, lab_ssh_sudo, lab_rsync_from, ...)
+
+.kernel-cache/<target>/              synced build/source/vmlinux (gitignored)
+build/                               per-target intermediate + final .ko (gitignored)
+.gdb/                                generated GDB init files (gitignored, regenerated each F5)
+
+host/                                optional VMware-on-Windows helpers
+lab.example.env -> lab.local.env     per-machine config (gitignored copy)
 ```
 
-Build intermediates are kept under `build/intermediate/<target>/<kernel>/`, so
-Kbuild does not leave `.o`, `.cmd`, `Module.symvers`, or `modules.order` files
-in the repo root or `module/src/`.
+Useful `make` targets: `make use-example NAME=<name>`, `make clean-module`,
+`make help`.
 
-Running plain `make` uses `.kernel-cache/current` when it exists. The setup
-script updates that link to the most recently synced target.
+---
 
-## Source Debugging Status
+## The `module/` contract
 
-Source debugging is work in progress. The pieces under active development are
-`scripts/04-deploy-debug-vscode.sh` and the VS Code launch tasks.
+`module/` is the lab's only slot for your module. The lab does not know
+its name, source layout, or behavior. Expectations:
 
-Today, F5 runs the matching deploy/debug task for the selected target. Script 04
-expects `hello.ko` to already exist, uploads it to the VM, loads it, reads the
-module section addresses from `/sys/module/hello/sections/*`, writes a GDB
-symbol file under `.gdb/`, and generates the GDB startup script that VS Code
-uses. The current goal is to load module symbols and stop in
-`module/src/hello.c`; expect rough edges while this flow is being tightened.
+- **`module/Makefile`** (or `Kbuild`) following standard out-of-tree
+  conventions:
 
-The VS Code launch configs pin the debugger architecture to `x64` while the
-generated GDB script sets GDB's kernel architecture to `i386:x86-64`. This
-avoids debug-adapter architecture auto-detection failures and lets GDB use the
-Linux kernel architecture name it expects. The deploy script also maps generated
-Kbuild source paths back to `module/` with `set substitute-path`, so source
-stepping opens the real module files instead of the staged build symlinks.
+  ```makefile
+  obj-m += my_module.o
+  my_module-y := src/main.o src/util.o
+  ccflags-y := -I$(src)/include -g -DDEBUG
+  ```
 
-If F5 fails at `target remote <host>:<port>` with a timeout, GDB could not reach
-the endpoint configured by `<TARGET>_KGDB_ENDPOINT` in `lab.local.env`. Check
-that the VMware debug stub or serial bridge is listening on the same host/port
-and is reachable from WSL before starting the VS Code debug launch.
+  `examples/chuck_norise/Makefile` shows the canonical shape, including
+  the optional `ifndef KERNELRELEASE` wrapper that lets `make` work
+  directly in `module/`.
 
-## Debug Endpoint Options
+- **Exactly one `obj-m` entry per build.** The lab discovers the module
+  name from the produced `<name>.ko`.
 
-GDB runs in WSL and needs a TCP endpoint for the target VM. Use one of these
-options, then put that host and port in `<TARGET>_KGDB_ENDPOINT` in
-`lab.local.env`. The variable name says `KGDB`, but it is also used for the
-VMware debug stub endpoint.
+- **Optional `debug_delay_ms` module parameter** so the host has time to
+  attach GDB before init runs:
 
-### Option A: VMware Debug Stub (Recommended)
+  ```c
+  static unsigned int debug_delay_ms = 5000;
+  module_param(debug_delay_ms, uint, 0644);
+  ```
 
-Power off the VM, open the target VM's `.vmx` file, and add:
+  Script 04 passes `DEBUG_LOAD_DELAY_MS` (from `lab.local.env`) on
+  `insmod`. Modules that don't declare the parameter fall back to a
+  plain `insmod` automatically.
 
-```text
+Source layout is yours. The lab passes through whatever your Kbuild file
+declares.
+
+---
+
+## Configuring the lab
+
+Targets are **data, not variable prefixes**. Add a profile name to
+`TARGETS`, then add entries to the `TARGET_*` maps under that name:
+
+```bash
+TARGETS=(desktop server)
+
+declare -A TARGET_SSH_HOST=([desktop]=ubuntu-desktop.local [server]=ubuntu-server.local)
+declare -A TARGET_SSH_USER=([desktop]=user [server]=user)
+declare -A TARGET_SSH_PASS=([desktop]= [server]=)            # empty when using SSH keys
+
+declare -A TARGET_DEBUG_ENDPOINT_QEMU=(
+  [desktop]=127.0.0.1:1234
+  [server]=127.0.0.1:1234
+)
+```
+
+Endpoints are split per debug method (`TARGET_DEBUG_ENDPOINT_KGDB`,
+`TARGET_DEBUG_ENDPOINT_QEMU`); either map can be empty per target. The
+VS Code task picker accepts any target name you type — no edits to
+`.vscode/` when adding targets.
+
+---
+
+## Debug methods
+
+- **`qemu`** — the hypervisor's built-in GDB stub
+  (QEMU's `-gdb tcp::PORT` or `-s`, VMware's `debugStub.listen.guest64`).
+  No KGDB in the guest; the hypervisor halts the vCPU directly.
+- **`kgdb`** — in-kernel KGDB over the guest's serial port. Script 01
+  adds `kgdboc=ttyS0,115200` and `sysrq_always_enabled=1` to GRUB. Break
+  with `echo g | sudo tee /proc/sysrq-trigger` on the target. Useful
+  when you can't change the hypervisor's command line (VMware
+  Workstation is the common case).
+
+Neither method assumes any in-module `kgdb_breakpoint()` call. In both,
+you break manually after 04 finishes.
+
+**QEMU stub:** `qemu-system-x86_64 ... -gdb tcp::1234` (`-S` to pause
+at boot).
+
+**VMware debug stub:** in the VM's `.vmx`:
+
+```
 debugStub.listen.guest64 = "TRUE"
 debugStub.port.guest64 = "8864"
 debugStub.listen.guest64.remote = "TRUE"
 debugStub.hideBreakpoints = "FALSE"
 ```
 
-Start the VM after saving the `.vmx` file. Set the matching endpoint in
-`lab.local.env`, for example:
+Then set `TARGET_DEBUG_ENDPOINT_QEMU[server]=127.0.0.1:8864`.
 
-```env
-SERVER_KGDB_ENDPOINT=127.0.0.1:8864
-```
+**KGDB over serial → TCP:** bridge the guest's `/dev/ttyS0` to a TCP
+listener. For QEMU: `-serial tcp:127.0.0.1:5520,server,nowait`. For
+VMware Workstation on Windows: named-pipe serial port +
+`host/bridge-kgdb.ps1 -PipeName kgdb-server -Port 5520`. `TARGET_KGDB_TTY`
+and `TARGET_KGDB_BAUD` in `lab.local.env` must match the GRUB args
+script 01 adds.
 
-If WSL cannot reach the Windows loopback address, use the Windows host address
-visible from WSL instead. If both VMs may run at the same time, give each VM a
-different `debugStub.port.guest64` value and match that port in
-`lab.local.env`.
+Sanity check before F5: `nc -vz 127.0.0.1 <port>`.
 
-This option does not need a VMware serial port or the PowerShell bridge.
+---
 
-### Option B: VMware Serial Port And Bridge
+## Stepping into kernel code
 
-Use this if you prefer Linux KGDB over a virtual serial port, or if the VMware
-debug stub is not available in your VMware setup. The data path is:
+Pass `--debug-symbols` to script 01 (installs the matching `vmlinux`
+debug image and the `linux-source-X` package). Script 02 syncs and
+extracts both. Script 04 then asks `addr2line` where `start_kernel`
+lives in `vmlinux` (always `<build-prefix>/init/main.c`) and emits the
+corresponding `set substitute-path` into the generated `.gdb` file.
 
-```text
-VS Code in WSL -> GDB -> TCP port on Windows -> named pipe -> VMware serial port -> Ubuntu KGDB
-```
+That's it — set a breakpoint in `vfs_read` and step through it.
 
-The VM exposes a virtual serial port as a Windows named pipe. GDB cannot connect
-to that pipe directly from WSL, so `host/bridge-kgdb.ps1` listens on a TCP port
-and forwards bytes between TCP and the VMware named pipe.
+Gracefully degrades: missing `vmlinux` is fatal (script 04 errors with
+remediation); missing kernel source prints a one-line note and module
+debugging still works (kernel step-into shows disassembly instead of
+source).
 
-#### Configure The VMware Serial Port
+---
 
-Power off the VM before changing virtual hardware. In VMware Workstation:
+## Undoing target-side changes
 
-1. Open the VM settings.
-2. Add a `Serial Port` if the VM does not already have one.
-3. Select `Use named pipe`.
-4. Set the pipe name.
-5. Select `This end is the server`.
-6. Select `The other end is an application`.
-7. Enable `Connect at power on`.
+`./scripts/01-provision-target.sh <target> --uninstall` removes every
+boot arg the lab added (`nokaslr`, `kgdboc=`, `sysrq_always_enabled=1`,
+`maxcpus=`) and re-runs `update-grub`. Installed packages are left in
+place. A timestamped GRUB backup is left on the target under
+`/etc/default/grub.kmod-debug-lab.<ts>.bak`.
 
-Use one pipe per VM. The repo defaults are:
-
-```text
-desktop VM: \\.\pipe\kgdb-desktop
-server VM:  \\.\pipe\kgdb-server
-```
-
-The first serial port in the VM normally appears as `ttyS0` inside Ubuntu. If
-you add more serial ports or change the VM hardware order, adjust
-`<TARGET>_KGDB_TTY` in `lab.local.env`.
-
-#### Configure The Lab Environment
-
-`lab.local.env` connects the VM serial device to the TCP endpoint used by GDB.
-The default server values are:
-
-```env
-SERVER_KGDB_ENDPOINT=127.0.0.1:5520
-SERVER_KGDB_TTY=ttyS0
-SERVER_KGDB_BAUD=115200
-```
-
-The default desktop values are:
-
-```env
-DESKTOP_KGDB_ENDPOINT=127.0.0.1:5510
-DESKTOP_KGDB_TTY=ttyS0
-DESKTOP_KGDB_BAUD=115200
-```
-
-The endpoint port must match the TCP port passed to `host/bridge-kgdb.ps1`.
-The TTY and baud rate must match the guest kernel boot argument configured by
-the provisioning script.
-
-#### Provision The Guest For KGDB
-
-From WSL, run provisioning for the target and reboot the VM:
-
-```bash
-./scripts/01-provision-target.sh server
-```
-
-Provisioning installs the target kernel headers and updates GRUB with KGDB boot
-arguments like:
-
-```text
-kgdboc=ttyS0,115200 nokaslr sysrq_always_enabled=1
-```
-
-Reboot is required. Without the reboot, the target kernel is still running
-without KGDB on the serial port.
-
-For source debugging against full kernel symbols, provision with debug symbols:
-
-```bash
-./scripts/01-provision-target.sh server --debug-symbols
-```
-
-Then sync the target kernel headers and `vmlinux` into WSL:
-
-```bash
-./scripts/02-setup-wsl-build.sh server
-```
-
-#### Start The Windows Pipe-To-TCP Bridge
-
-Run the bridge from Windows PowerShell, not from WSL. Start it before pressing
-F5 in VS Code.
-
-For the server target:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\host\bridge-kgdb.ps1 -Target server
-```
-
-This forwards:
-
-```text
-\\.\pipe\kgdb-server  <->  127.0.0.1:5520
-```
-
-For the desktop target:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\host\bridge-kgdb.ps1 -Target desktop
-```
-
-This forwards:
-
-```text
-\\.\pipe\kgdb-desktop  <->  127.0.0.1:5510
-```
-
-If your VMware pipe or TCP port is different, override the defaults:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\host\bridge-kgdb.ps1 `
-  -Target server `
-  -PipeName "\\.\pipe\my-kgdb-pipe" `
-  -Port 5520
-```
-
-Leave the PowerShell window open while debugging. It should print that it is
-waiting for a GDB TCP connection. When VS Code starts debugging, it should print
-that GDB connected and that the named pipe connected.
-
-## Verify The Debug Endpoint
-
-From Windows PowerShell:
-
-```powershell
-Test-NetConnection 127.0.0.1 -Port 5520
-```
-
-From WSL, if `nc` is installed:
-
-```bash
-nc -vz 127.0.0.1 5520
-```
-
-If Windows can connect but WSL cannot, use the Windows host address visible from
-WSL instead of `127.0.0.1`:
-
-```bash
-grep nameserver /etc/resolv.conf
-```
-
-Then update `lab.local.env`:
-
-```env
-SERVER_KGDB_ENDPOINT=<windows-host-ip>:5520
-```
-
-Run F5 again after changing `lab.local.env` so
-`scripts/04-deploy-debug-vscode.sh` regenerates `.gdb/server-kgdb.gdb` with the
-new endpoint.
-
-## Start VS Code Debugging
-
-In VS Code Remote-WSL:
-
-1. Press `Ctrl+Shift+B` and choose the target when prompted. This runs
-   `Kernel: Build`.
-2. Choose `Kernel: Debug server` or `Kernel: Debug desktop`.
-3. Put a breakpoint in `module/src/hello.c` or let the module stop at
-   `kgdb_breakpoint()`.
-4. Press F5.
-
-The build task runs:
-
-```bash
-./scripts/03-build-module.sh server
-```
-
-The matching debug prelaunch task then runs:
-
-```bash
-./scripts/04-deploy-debug-vscode.sh server
-```
-
-Script 04 uploads `hello.ko`, removes any old `hello` module, inserts the new
-module with a short `debug_delay_ms`, discovers the module section addresses
-from `/sys/module/hello/sections/*`, writes `.gdb/server-module-symbols.gdb`,
-and generates `.gdb/server-kgdb.gdb`. VS Code then starts GDB and sources that
-generated script.
-
-The expected order is:
-
-1. VM is running with either the VMware debug stub enabled or the serial bridge
-   connected.
-2. TCP endpoint is reachable from WSL.
-3. `Ctrl+Shift+B` builds `hello.ko`.
-4. F5 runs the matching deploy prelaunch task.
-5. Script 04 loads `hello.ko` and prepares the generated GDB files.
-6. VS Code starts GDB and sources the generated script.
-7. GDB connects to the configured endpoint while the module is still inside
-   `debug_delay_ms`.
-8. The target should stop at `kgdb_breakpoint()` in `module/src/hello.c`.
+---
 
 ## Troubleshooting
 
-If F5 fails with `target remote ... Connection timed out`, the endpoint in
-`.gdb/server-kgdb.gdb` is not reachable from WSL. Check that
-`SERVER_KGDB_ENDPOINT` or `DESKTOP_KGDB_ENDPOINT` uses the reachable host and
-port. For the recommended VMware debug stub path, confirm the `.vmx` debugStub
-settings and port. For the serial bridge path, confirm `host/bridge-kgdb.ps1`
-is still running.
+**`sshpass: command not found`.** `TARGET_SSH_PASS` is set. On the dev
+host: `sudo apt-get install -y sshpass`.
 
-If the bridge says the TCP client connected but named-pipe connection fails,
-check the VMware serial-port pipe name and make sure the VM is powered on with
-the serial port connected at power on.
+**F5 fails with `target remote ... Connection timed out`.** Endpoint
+not reachable from the dev host. `nc -vz <host> <port>` to confirm. On
+WSL, the Windows-host address is in `/etc/resolv.conf`'s `nameserver`
+line. Re-run F5 after fixing `lab.local.env` so 04 regenerates the
+`.gdb/` files.
 
-If GDB connects but the module does not load, inspect:
+**GDB connects but the module never loads.** Inspect
+`.gdb/<target>-<method>-loader.log`. Reproduce by hand:
+`ssh <target> sudo insmod /tmp/kmod-debug-lab-<user>/<name>.ko` then
+`ssh <target> sudo dmesg | tail -40`.
 
-```bash
-cat .gdb/server-loader.log
-```
+**Breakpoints bind under `build/intermediate/...`.** Re-run F5; 04
+regenerates `.gdb/current-debug.gdb` with the correct
+`substitute-path`. Don't edit `.gdb/` by hand.
 
-If breakpoints bind to files under `build/intermediate/...`, the generated GDB
-script should map them back to `module/` using `set substitute-path`. Regenerate
-the script by pressing F5 again after any script changes.
+**VS Code shows include squiggles for `linux/module.h`.** Script 02
+hasn't synced the headers yet, or you switched targets and
+IntelliSense is caching old paths. Re-run script 02 and run
+`C/C++: Reset IntelliSense Database`.
 
-The module source is self-contained under `module/`: C files in `module/src/`,
-headers in `module/include/`, and the module Kbuild fragment in
-`module/Kbuild`. The top-level scripts and Makefile are lab/build tooling.
+**`/sys/module/<name>/sections/.text` didn't appear within 30s.** Your
+module failed to load, or it's slow to init. Loader log shows insmod
+output. Bump with `INSMOD_WAIT_SECS=60 ./scripts/04-... ...` if needed.
 
-For full kernel symbols, run provisioning with `--debug-symbols`:
+**`Cannot access memory at address …` when stepping into the kernel.**
+Either vmlinux is missing (re-run `01 --debug-symbols && 02`) or the
+cached vmlinux is for a different kernel than the target now runs
+(script 04 normally catches this — if you bypassed the guard, re-sync).
 
-```bash
-./scripts/01-provision-target.sh desktop --debug-symbols
-```
+**Spaces in your repo path.** Clone to a path without spaces. GDB's
+`set substitute-path FROM TO` splits on whitespace; Kbuild is also
+fragile with spaces.
 
-Without that flag, provisioning only installs target headers, `rsync`, and KGDB
-boot arguments. Module builds still work.
+---
 
-If you use SSH passwords instead of keys, set `DESKTOP_SSH_PASS` or
-`SERVER_SSH_PASS` in `lab.local.env` and install `sshpass` in WSL:
+## Tool versions
 
-```bash
-sudo apt-get install -y sshpass
-```
+Dev host: bash 5+, GNU coreutils, GDB ≥ 10, gcc ≥ 8 (for
+`-ffile-prefix-map`). Target VM: Ubuntu 22.04 / 24.04 (kernel 5.15 /
+6.8 tested; CI also exercises ubuntu-24.04 runners with 6.17). macOS
+dev hosts need `brew install coreutils` and `make CP=gcp` for the
+recursive-symlink staging.
 
-Leave `<TARGET>_SUDO_PASS` empty when the sudo password is the same as the SSH
-password.
+---
 
-## VS Code Include Errors
+## Adding a new target OS
 
-The C/C++ extension reads `.vscode/c_cpp_properties.json`. It expects target
-kernel headers under `.kernel-cache/<target>/build`, which are created by:
+Only `TARGET_OS[*]=ubuntu` is implemented in scripts 01 and 02. Adding
+(say) Fedora means teaching script 01 to install headers / dbgsym /
+source via `dnf`, and teaching script 02 to discover the header tree
+paths under `/usr/src/`. Both scripts check `target_os` near the top
+and fail fast on unknown values — that's where to add a backend. PRs
+welcome.
 
-```bash
-./scripts/02-setup-wsl-build.sh desktop
-./scripts/02-setup-wsl-build.sh server
-```
+---
 
-Before that sync runs, VS Code can still show include squiggles for kernel
-headers such as `linux/module.h` or `linux/fs.h`. If the squiggles remain after
-syncing headers, run `C/C++: Reset IntelliSense Database` from the command
-palette and select the matching configuration: `Linux kernel module - desktop`
-or `Linux kernel module - server`.
+## License
 
-The IntelliSense configuration deliberately mirrors Kbuild's compile context:
-GNU C mode, `__KERNEL__`, `MODULE`, `CC_USING_FENTRY`, Ubuntu's kernel include
-directory, and the forced kernel headers `compiler-version.h`, `kconfig.h`, and
-`compiler_types.h`. Without those forced headers, VS Code parses kernel headers
-as ordinary C and reports false errors for `CONFIG_*`, `IS_ENABLED()`, ftrace,
-and other kernel-only macros even when `make` builds successfully.
-
-## Reading The Device
-
-For a quick smoke test after loading the module:
-
-```bash
-head -c 10 /dev/chuck_norise
-```
-
-Expected output:
-
-```text
-chuck nori
-```
-
-Use one open file descriptor to see offset-preserving reads:
-
-```bash
-exec 9</dev/chuck_norise
-dd bs=1 count=3 <&9 2>/dev/null
-dd bs=1 count=5 <&9 2>/dev/null
-dd bs=1 count=7 <&9 2>/dev/null
-exec 9<&-
-```
-
-Expected output chunks are `chu`, `ck no`, and `rise!ch`.
-
-## Snapshot Restore
-
-VMware snapshot restore is host-only. Run `host/restore-snapshot.ps1` manually
-from Windows PowerShell, not from WSL or VS Code Remote-WSL.
+MIT — see [LICENSE](LICENSE). The lab's license does not impose terms
+on your module under `module/`.

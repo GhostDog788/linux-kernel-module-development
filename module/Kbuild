@@ -1,6 +1,0 @@
-MODULE_NAME ?= hello
-
-obj-m += $(MODULE_NAME).o
-$(MODULE_NAME)-y := src/hello.o src/chuck_device.o src/chuck_message.o
-
-ccflags-y := -I$(src)/include -g -DDEBUG
