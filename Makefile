@@ -1,21 +1,15 @@
-# Top-level wrapper that drives the user's kernel module under module/.
+# Top-level wrapper for the user's module under module/.
 #
-# The user's module is built out-of-tree against a target-specific kernel
-# header tree cached under .kernel-cache/<target>/. Build artifacts go under
-# build/intermediate/<target>/<kernel>/ (Kbuild's M=) and the final .ko is
-# moved to build/artifacts/<target>/<kernel>/.
+# Builds out-of-tree against a target-specific kernel header tree under
+# .kernel-cache/<target>/. Sources are staged into
+# build/intermediate/<target>/<kernel>/ before Kbuild runs from there,
+# and `-ffile-prefix-map=$(INTERMEDIATE_DIR)=$(MODULE_DIR)` is injected
+# via KCFLAGS so DWARF paths and `__FILE__` resolve back to module/ —
+# IDE breakpoints keyed by absolute path bind to the real sources.
 #
-# Staging exists for two reasons:
-#   1. Per-target out-of-tree artifacts. Building the same module/ tree against
-#      multiple target kernels needs separate intermediate dirs.
-#   2. DWARF path rewriting. -ffile-prefix-map=$(INTERMEDIATE_DIR)=$(MODULE_DIR)
-#      rewrites paths in DWARF debug info (and __FILE__) from the staged
-#      intermediate dir back to module/, so IDEs that bind breakpoints by
-#      absolute path (VS Code, CLion) match the symtab.
-#
-# The user's module/Makefile sees only a normal Kbuild invocation rooted at
-# the staging directory. KCFLAGS is the kernel build's official escape hatch
-# for adding C flags from the outside, so the user's Makefile stays generic.
+# Per-target staging also keeps each (target, kernel) pair's object
+# files isolated. The user's module/Makefile stays a normal Kbuild file
+# with no knowledge of the staging.
 
 HOST_KERNEL    := $(shell uname -r)
 CURRENT_CACHE  := $(CURDIR)/.kernel-cache/current
@@ -40,16 +34,16 @@ help:
 	@echo "Top-level lab Makefile."
 	@echo ""
 	@echo "Normally invoked by scripts/03-build-module.sh <target>, which sets"
-	@echo "KDIR, BUILD_ID, INTERMEDIATE_DIR, and ARTIFACT_DIR to per-target paths."
+	@echo "KDIR, BUILD_ID, INTERMEDIATE_DIR, and ARTIFACT_DIR per-target."
 	@echo ""
 	@echo "Build targets:"
-	@echo "  modules         build module/ against KDIR (default)"
-	@echo "  clean           remove intermediate and artifact dirs for BUILD_ID"
-	@echo "  prepare-build   stage module/ into INTERMEDIATE_DIR (internal)"
+	@echo "  modules                          build module/ against KDIR (default)"
+	@echo "  clean                            remove BUILD_ID's intermediate + artifact dirs"
+	@echo "  prepare-build                    stage module/ into INTERMEDIATE_DIR (internal)"
 	@echo ""
 	@echo "module/ ergonomics:"
-	@echo "  use-example NAME=chuck_norise   copy an example into module/"
-	@echo "  clean-module                    reset module/ to just README.md"
+	@echo "  use-example NAME=chuck_norise    copy an example into module/"
+	@echo "  clean-module                     reset module/ to just README.md"
 	@echo ""
 	@echo "Vars (auto-resolved when .kernel-cache/current points at a target):"
 	@echo "  MODULE_DIR        $(MODULE_DIR)"
@@ -59,8 +53,9 @@ help:
 	@echo "  ARTIFACT_DIR      $(ARTIFACT_DIR)"
 	@echo "  EXTRA_CCFLAGS     $(EXTRA_CCFLAGS)  (appended to KCFLAGS)"
 
-# Copy examples/$(NAME)/ into module/. Refuses if module/ already contains a
-# Makefile/Kbuild (use clean-module first). NAME=chuck_norise unless overridden.
+# Copy examples/$(NAME)/ into module/. Refuses if module/ already has a
+# Makefile/Kbuild (run clean-module first). Preserves the placeholder
+# module/README.md so the example's own README doesn't overwrite it.
 NAME ?= chuck_norise
 use-example:
 	@if [ ! -d "$(CURDIR)/examples/$(NAME)" ]; then \
@@ -80,14 +75,8 @@ use-example:
 	@echo "done. next: scripts/03-build-module.sh <target>"
 	@echo "(the example's docs stay at examples/$(NAME)/README.md)"
 
-# Remove everything from module/ except its placeholder README, so you can
-# drop a fresh module project in. Refuses to touch tracked files outside
-# module/.
 clean-module:
-	@if [ ! -d "$(MODULE_DIR)" ]; then \
-		echo "Makefile: $(MODULE_DIR) is missing — nothing to clean." >&2; \
-		exit 1; \
-	fi
+	@[ -d "$(MODULE_DIR)" ] || { echo "Makefile: $(MODULE_DIR) is missing." >&2; exit 1; }
 	@find "$(MODULE_DIR)" -mindepth 1 -maxdepth 1 -not -name README.md -print0 \
 		| xargs -0 -r rm -rf
 	@echo "module/ reset (kept only README.md)"
@@ -108,11 +97,9 @@ modules: prepare-build
 		echo "built $(ARTIFACT_DIR)/$$name"; \
 	done
 
-# Mirror $(MODULE_DIR) into $(INTERMEDIATE_DIR) as a tree of absolute
-# symlinks so Kbuild's `M=` sees the user's sources in a writeable scratch
-# dir without polluting module/. `cp -as` is GNU coreutils; it recursively
-# creates dirs and symlinks each file. Re-running is idempotent because we
-# wipe the symlink scaffolding first.
+# `cp -as` recursively creates dirs and absolute symlinks for each file.
+# Re-runs are idempotent: we wipe the symlink scaffolding first so a
+# removed source file doesn't linger as a stale symlink.
 prepare-build:
 	@if [ ! -e "$(MODULE_DIR)/Makefile" ] && [ ! -e "$(MODULE_DIR)/Kbuild" ]; then \
 		echo "Makefile: no Makefile or Kbuild under $(MODULE_DIR);" >&2; \

@@ -38,5 +38,5 @@ module_init(hello_init);
 module_exit(hello_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("small-ko lab");
-MODULE_DESCRIPTION("Multi-file char device module for kernel source debugging");
+MODULE_AUTHOR("Linux Kernel Module Debug Lab");
+MODULE_DESCRIPTION("Multi-file char device example for kernel source debugging");

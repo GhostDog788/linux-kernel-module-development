@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Provision a target VM for kernel module debugging.
 #
-# Target-side setup: install kernel headers (so the host build can sync them),
-# optionally install matching vmlinux debug image + kernel source for
-# step-into-kernel, and update the guest's GRUB command line with the boot
-# args this lab needs (nokaslr always; kgdboc + sysrq for the kgdb method).
+# Installs kernel headers (so the host build can sync them), optionally the
+# matching vmlinux debug image + kernel source for step-into-kernel, and
+# adds the boot args this lab needs to the guest's GRUB command line:
+#   - nokaslr               (both methods; lets vmlinux symbols line up)
+#   - kgdboc + sysrq        (kgdb method only)
+#   - maxcpus               (only if DEBUG_MAXCPUS is set in the env)
 #
-# With --uninstall, remove every boot arg the lab added (nokaslr / kgdboc /
-# sysrq_always_enabled / maxcpus) — but leave installed packages alone.
-#
-# Reboot the target after this script completes so the new boot args take
-# effect. The script itself does not reboot — staying out of the user's way
-# matters for VMs that are reverted from snapshots and shouldn't be touched.
+# `--uninstall` removes every boot arg the lab added and leaves installed
+# packages alone. Reboot the target after either mode for boot args to
+# take effect — this script never reboots on its own.
 set -euo pipefail
 
 usage() {
@@ -24,8 +23,6 @@ target="${1:-}"
 arg2="${2:-}"
 arg3="${3:-}"
 
-# Two modes: normal provision (<target> <method> [--debug-symbols]) and
-# --uninstall (which doesn't need a debug method since it only undoes GRUB).
 uninstall=0
 debug_method=""
 symbols=""
@@ -66,9 +63,8 @@ case "$target_os" in
 	*) die "unsupported TARGET_OS[$target]='$target_os'; only ubuntu targets are implemented" ;;
 esac
 
-# Preflight: ssh works. We don't insist sudo works yet because the user
-# might be running 01 *to* configure sudo. The actual provisioning shell
-# (a piped `sudo -S bash -s`) will exercise sudo and fail with apt's own
+# Skip the sudo check — the user might be running 01 *to* configure sudo.
+# The provisioning shell below will exercise it and fail with apt's own
 # diagnostics if the password is wrong.
 lab_check_connection --no-sudo
 
@@ -79,26 +75,16 @@ else
 	echo "provisioning $target ($LAB_SSH_TARGET:$LAB_SSH_PORT) for debug method: $debug_method$symbols_blurb"
 fi
 
-# Run the remote script as root via SUDO_ASKPASS so stdin stays a clean
-# pipe of "env-vars then script body" for bash -s.
-#
-# Why NOT `sudo -S` + piped password on stdin: sudo only reads stdin when
-# policy requires it. With NOPASSWD configured, or cached creds, sudo
-# skips the stdin read entirely and the password line we piped leaks into
-# bash -s as the first script line — producing
-# `bash: line 1: <password>: command not found`. `sudo -k` doesn't help
-# because NOPASSWD is a policy override, not a cache thing.
-#
-# SUDO_ASKPASS works regardless: sudo invokes the askpass helper to fetch
-# the password (or doesn't, under NOPASSWD), and stdin is purely the
-# bash -s script. We scp the helper + a chmod-600 password file to the
-# target up front; a trap cleans both up on script exit.
+# We run the remote script as root via `sudo -A bash -s` so stdin stays a
+# clean pipe of env-var-assignments + script body for bash to read. The
+# straightforward "pipe password to sudo -S" pattern doesn't work here
+# because sudo skips the stdin read whenever policy doesn't require auth
+# (NOPASSWD, cached creds), and the password line then leaks into bash as
+# its first command. SUDO_ASKPASS routes the password through a helper
+# script so stdin is never contended.
 askpass="$LAB_REMOTE_DIR/.kmod-askpass-$$"
 pwfile="$LAB_REMOTE_DIR/.kmod-sudo-pw-$$"
-cleanup_sudo_helpers() {
-	lab_ssh "rm -f '$askpass' '$pwfile' 2>/dev/null" || true
-}
-trap cleanup_sudo_helpers EXIT
+trap 'lab_ssh "rm -f $askpass $pwfile 2>/dev/null" || true' EXIT
 
 lab_ssh "mkdir -p '$LAB_REMOTE_DIR'; umask 077; cat > '$pwfile'" <<<"$LAB_SUDO_PASS"
 lab_ssh "umask 077; cat > '$askpass'; chmod 700 '$askpass'" <<HELPER
@@ -119,7 +105,7 @@ REMOTE_ENV
 	cat <<'REMOTE_SCRIPT'
 set -euo pipefail
 
-# We're already root via `sudo -S bash -s`. No inner sudo calls needed.
+# Already root via `sudo -A bash -s` — no inner sudo needed.
 apt_retry() {
 	apt-get \
 		-o Acquire::Retries=3 \
@@ -131,32 +117,29 @@ apt_retry() {
 . /etc/os-release
 kernel="$(uname -r)"
 codename="${VERSION_CODENAME:-noble}"
-[[ "${TARGET_OS:-ubuntu}" == "ubuntu" ]] || {
-	echo "unsupported target OS: ${TARGET_OS:-}" >&2; exit 1; }
-[[ "${ID:-}" == "ubuntu" ]] || {
-	echo "target is not Ubuntu (os-release ID=$ID); only ubuntu targets are implemented" >&2; exit 1; }
+[[ "${TARGET_OS:-ubuntu}" == "ubuntu" ]] ||
+	{ echo "unsupported target OS: ${TARGET_OS:-}" >&2; exit 1; }
+[[ "${ID:-}" == "ubuntu" ]] ||
+	{ echo "target is not Ubuntu (os-release ID=$ID); only ubuntu targets are implemented" >&2; exit 1; }
 
 grub_file=/etc/default/grub
+# Lab-managed boot args; stripped on every run so reruns replace rather
+# than append, and `--uninstall` cleans them all out.
 grub_managed_keys='kgdboc=|maxcpus=|sysrq_always_enabled=|nokaslr'
 
-# Read current GRUB_CMDLINE_LINUX_DEFAULT, stripping the lab's managed keys
-# so reruns replace rather than append. `nokaslr` is a bare token (no =),
-# matched as a standalone word.
 read_current_cmdline() {
 	local raw stripped
 	raw="$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$grub_file" | head -1)"
-	# Strip key=value forms and the bare "nokaslr" token; collapse spaces.
 	stripped="$(printf '%s' "$raw" | sed -E "s/(^| )($grub_managed_keys)([^ ]*)?/ /g; s/  */ /g; s/^ +//; s/ +$//")"
 	printf '%s' "$stripped"
 }
 
 write_cmdline() {
-	local newline="$1"
 	cp "$grub_file" "$grub_file.kmod-debug-lab.$(date +%Y%m%d%H%M%S).bak"
 	if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file"; then
-		sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$newline\"|" "$grub_file"
+		sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$1\"|" "$grub_file"
 	else
-		printf 'GRUB_CMDLINE_LINUX_DEFAULT="%s"\n' "$newline" >> "$grub_file"
+		printf 'GRUB_CMDLINE_LINUX_DEFAULT="%s"\n' "$1" >> "$grub_file"
 	fi
 	update-grub
 }
@@ -190,27 +173,23 @@ DDEBS
 		apt_retry update
 		apt_retry install -y "linux-image-${kernel}-dbgsym" ||
 			apt_retry install -y "linux-image-unsigned-${kernel}-dbgsym" ||
-			{ echo "failed to install debug symbols for $kernel; retry later if ddebs.ubuntu.com is returning 503" >&2; exit 1; }
+			{ echo "failed to install dbgsym for $kernel; retry later if ddebs.ubuntu.com is returning 503" >&2; exit 1; }
 	fi
 	[[ -r "$vmlinux" ]] || echo "warning: $vmlinux still missing after install; kernel source debugging will be unavailable"
 
-	# Try the major.minor.patch-suffixed package first (e.g. linux-source-6.8.0);
-	# fall back to the unversioned meta-package. Extraction is deferred to
-	# script 02 — the host has more incentive to extract (it's where GDB lives)
-	# and doing it there avoids needing tar / sudo on the target.
+	# Try the major.minor.patch-suffixed package first (linux-source-6.8.0),
+	# falling back to the meta-package. We don't extract here — script 02
+	# does it host-side to avoid needing tar on the target.
 	short_kver="$(printf '%s' "$kernel" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
 	src_pkg=""
 	for candidate in "linux-source-$short_kver" "linux-source"; do
 		[[ -z "$candidate" || "$candidate" == "linux-source-" ]] && continue
-		if apt_retry install -y "$candidate"; then
-			src_pkg="$candidate"
-			break
-		fi
+		apt_retry install -y "$candidate" && { src_pkg="$candidate"; break; }
 	done
 	if [[ -z "$src_pkg" ]]; then
 		echo "warning: could not install a linux-source package; step-into-kernel will only show disassembly" >&2
 	elif ls -1 /usr/src/linux-source-*.tar.* /usr/src/linux-source-*/linux-source-*.tar.* 2>/dev/null | head -1 >/dev/null; then
-		echo "       kernel source tarball is in /usr/src on the target; script 02 will sync and extract it"
+		echo "       kernel source tarball is in /usr/src; script 02 will sync and extract it"
 	else
 		echo "warning: $src_pkg installed but no linux-source tarball found under /usr/src/" >&2
 	fi
@@ -221,18 +200,9 @@ fi
 echo "[3/3] updating GRUB command line"
 current="$(read_current_cmdline)"
 
-# nokaslr is required in both modes so vmlinux symbols line up with running
-# addresses. kgdb mode also needs an in-kernel debugger channel (kgdboc) and
-# sysrq enabled so users can trigger a halt with `echo g > /proc/sysrq-trigger`
-# — there is no kgdb_breakpoint() call in any user module to halt on insmod.
-# qemu mode skips both: the hypervisor stub halts the vCPU directly.
 args=("nokaslr")
-if [[ "$DEBUG_METHOD" == "kgdb" ]]; then
-	args+=("kgdboc=${KGDB_TTY},${KGDB_BAUD}" "sysrq_always_enabled=1")
-fi
-if [[ -n "${DEBUG_MAXCPUS:-}" ]]; then
-	args+=("maxcpus=${DEBUG_MAXCPUS}")
-fi
+[[ "$DEBUG_METHOD" == "kgdb" ]] && args+=("kgdboc=${KGDB_TTY},${KGDB_BAUD}" "sysrq_always_enabled=1")
+[[ -n "${DEBUG_MAXCPUS:-}" ]] && args+=("maxcpus=${DEBUG_MAXCPUS}")
 for arg in "${args[@]}"; do
 	case " $current " in *" $arg "*) ;; *) current="${current:+$current }$arg" ;; esac
 done
