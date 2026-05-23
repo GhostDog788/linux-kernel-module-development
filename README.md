@@ -169,18 +169,27 @@ kgdboc=ttyS0,115200 sysrq_always_enabled=1
 
 Reboot the target VM after provisioning.
 
-For source debugging with full kernel symbols, provision with debug symbols:
+For source debugging with full kernel symbols *and the ability to step into
+kernel code* (not just disassembly), provision with debug symbols:
 
 ```bash
 ./scripts/01-provision-target.sh server qemu --debug-symbols
 ```
 
-Then sync the target kernel headers, build tree, and optional `vmlinux` into
-the development host (script 02 is the same regardless of debug method):
+`--debug-symbols` installs both the matching `vmlinux` debug image and the
+`linux-source-<X>` package, then extracts the source tarball in place under
+`/usr/src/`. Script 02 then syncs both alongside the headers.
+
+Sync the target kernel headers, build tree, `vmlinux`, and kernel source
+into the development host (script 02 is the same regardless of debug method):
 
 ```bash
 ./scripts/02-setup-host-build.sh server
 ```
+
+After sync, `.kernel-cache/<target>/source` is a symlink to the synced
+kernel source tree (or absent if the source wasn't installed on the target).
+Script 04 picks it up automatically.
 
 ## Build
 
@@ -225,6 +234,31 @@ The generated GDB script sets the kernel architecture to `i386:x86-64`,
 loads the target `vmlinux`, adds module symbols from
 `/sys/module/<name>/sections/*`, and maps staged Kbuild paths back to the
 real files under `module/`.
+
+## Stepping Into Kernel Code
+
+With both `vmlinux` debug symbols and the kernel source tree synced (i.e.
+script 01 was run with `--debug-symbols` and script 02 has picked up the
+extracted source under `/usr/src/linux-source-*`), GDB can show kernel
+source on step-into instead of just disassembly.
+
+Script 04 discovers Ubuntu's build-time source prefix by asking `addr2line`
+where `start_kernel` lives in `vmlinux` — the path is always
+`<build-prefix>/init/main.c`, so the prefix is whatever comes before the
+known suffix. It then emits:
+
+```text
+set substitute-path <build-prefix> <local-source-root>
+directory <local-source-root>
+```
+
+into the generated `.gdb` file, where `<local-source-root>` is
+`.kernel-cache/<target>/source`. GDB transparently remaps any DWARF source
+references in `vmlinux` to your local copy.
+
+If the kernel source wasn't installed on the target, script 04 prints a
+note and skips the substitute-path — module debugging still works, but
+stepping into kernel functions shows disassembly.
 
 ## Debug Endpoint Options
 

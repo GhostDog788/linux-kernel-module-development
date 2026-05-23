@@ -94,20 +94,51 @@ apt_retry install -y linux-headers-"$kernel" rsync
 }
 
 vmlinux="/usr/lib/debug/boot/vmlinux-${kernel}"
-if [[ "$INSTALL_DEBUG_SYMBOLS" == "--debug-symbols" && ! -r "$vmlinux" ]]; then
-	apt_retry install -y ubuntu-dbgsym-keyring
-	cat <<EOF | sudo_run tee /etc/apt/sources.list.d/ddebs.list >/dev/null
+if [[ "$INSTALL_DEBUG_SYMBOLS" == "--debug-symbols" ]]; then
+	if [[ ! -r "$vmlinux" ]]; then
+		apt_retry install -y ubuntu-dbgsym-keyring
+		cat <<EOF | sudo_run tee /etc/apt/sources.list.d/ddebs.list >/dev/null
 deb http://ddebs.ubuntu.com ${codename} main restricted universe multiverse
 deb http://ddebs.ubuntu.com ${codename}-updates main restricted universe multiverse
 EOF
-	sudo_run apt-get clean
-	apt_retry update
-	apt_retry install -y "linux-image-${kernel}-dbgsym" ||
-		apt_retry install -y "linux-image-unsigned-${kernel}-dbgsym" || {
-			echo "failed to install debug symbols for $kernel" >&2
-			echo "retry later if ddebs.ubuntu.com is returning 503" >&2
-			exit 1
-		}
+		sudo_run apt-get clean
+		apt_retry update
+		apt_retry install -y "linux-image-${kernel}-dbgsym" ||
+			apt_retry install -y "linux-image-unsigned-${kernel}-dbgsym" || {
+				echo "failed to install debug symbols for $kernel" >&2
+				echo "retry later if ddebs.ubuntu.com is returning 503" >&2
+				exit 1
+			}
+	fi
+
+	# Kernel source. Ubuntu's linux-source-<major.minor.patch> package drops a
+	# tarball under /usr/src/. We don't extract on the target — script 02
+	# rsyncs the tarball back to the host and extracts there, so the target
+	# stays unmodified beyond the package install. With the source available
+	# locally, GDB can step into kernel functions instead of just
+	# disassembling them.
+	short_kver="$(printf '%s' "$kernel" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
+	src_pkg=""
+	for candidate in "linux-source-${short_kver}" "linux-source"; do
+		[[ -z "$candidate" || "$candidate" == "linux-source-" ]] && continue
+		if apt_retry install -y "$candidate"; then
+			src_pkg="$candidate"
+			break
+		fi
+	done
+	if [[ -z "$src_pkg" ]]; then
+		echo "warning: could not install a linux-source package; step-into-kernel won't have source files" >&2
+	else
+		# Confirm the tarball is somewhere on disk for script 02 to find.
+		# Ubuntu has shipped both /usr/src/linux-source-X.tar.bz2 and
+		# /usr/src/linux-source-X/linux-source-X.tar.bz2 layouts over time —
+		# we accept either.
+		if ls -1 /usr/src/linux-source-*.tar.* /usr/src/linux-source-*/linux-source-*.tar.* 2>/dev/null | head -1 >/dev/null; then
+			echo "kernel source tarball is in /usr/src on the target; script 02 will sync and extract on the host"
+		else
+			echo "warning: $src_pkg installed but no linux-source tarball found under /usr/src/" >&2
+		fi
+	fi
 fi
 [[ -r "$vmlinux" ]] || echo "note: $vmlinux is missing; VS Code source debugging may need it"
 
