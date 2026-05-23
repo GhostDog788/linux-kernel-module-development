@@ -33,7 +33,13 @@ static const struct file_operations chuck_fops = {
 	.owner = THIS_MODULE,
 	.open = chuck_open,
 	.read = chuck_read,
-	.llseek = no_llseek,
+	/*
+	 * .llseek deliberately unset. The kernel installs default_llseek for
+	 * char devices, which matches chuck_read's behavior (it advances and
+	 * respects *position). Earlier versions of this file pinned
+	 * .llseek = no_llseek, but that symbol was removed in Linux 6.12
+	 * (mainline commit 868941b14441 "fs: remove no_llseek").
+	 */
 };
 
 static struct class *chuck_class_create(void)

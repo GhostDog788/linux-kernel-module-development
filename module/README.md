@@ -1,52 +1,75 @@
-# chuck_norise — example module
+# module/ — your kernel module goes here
 
-A small multi-file char device module used as the worked example for this lab.
-Builds as `chuck_norise.ko` and exposes `/dev/chuck_norise`. Reads return the
-exact string `chuck norise!` repeated indefinitely, preserving the file offset
-for each open file descriptor.
+This directory is the lab's only slot for the kernel module being built and
+debugged. The repo is otherwise generic — it does not know your module's
+name, source layout, or what it does.
 
-It is intentionally tiny so it stays useful as a template walk-through: an init
-that sleeps long enough to give you time to attach GDB, a cdev/class lifecycle
-split into its own file, and a separately-testable "produce bytes into a
-userspace buffer" routine.
+## Contract
 
-## Use it as a template
+Drop a standard out-of-tree Linux kernel module project here. The lab
+expects:
 
-The repo's build pipeline operates on whatever lives under `module/` at the
-repo root. To try this example end-to-end, copy it into place:
+- **`module/Makefile`** (or `module/Kbuild`) following standard Kbuild
+  conventions for out-of-tree modules:
+
+  ```makefile
+  obj-m += my_module.o
+  my_module-y := src/main.o src/util.o
+  ccflags-y := -I$(src)/include -g -DDEBUG
+  ```
+
+  See `examples/chuck_norise/Makefile` for the canonical shape, including
+  the optional `ifndef KERNELRELEASE` wrapper that lets the same file be
+  driven by `make` directly.
+
+- **Sources anywhere you like.** The lab does not impose a `src/` or
+  `include/` layout — your Makefile's `*-y` line picks the source files
+  and `ccflags-y` picks the include paths.
+
+- **Exactly one `obj-m` entry per build.** The lab discovers the module
+  name from the produced `<name>.ko`, so you don't declare it anywhere
+  else.
+
+- **Optionally a `debug_delay_ms` module parameter** that sleeps in
+  `module_init` so the host has time to attach GDB before init runs.
+  Declared as:
+
+  ```c
+  static unsigned int debug_delay_ms = 5000;
+  module_param(debug_delay_ms, uint, 0644);
+  ```
+
+  When declared, scripts/04 passes `DEBUG_LOAD_DELAY_MS` from
+  `lab.local.env` to `insmod`. When not declared, the module loads
+  without it.
+
+That's the entire contract. The lab handles per-target staging, DWARF
+path rewriting, uploading, loading, and symbol discovery on the target.
+
+## Try the example
 
 ```bash
-cp -r examples/chuck_norise/. module/
+make use-example NAME=chuck_norise
 ```
 
-Then run the normal lab flow from the repo root: `scripts/01-...` through
-`scripts/04-...`, or press F5 in VS Code. After the module loads on the
-target VM:
+Then build and debug as in the top-level `README.md`. To reset:
 
 ```bash
-head -c 10 /dev/chuck_norise   # prints "chuck nori"
+make clean-module
 ```
 
-To see offset-preserving reads from a single open fd:
+## Replacing the example with your own module
 
-```bash
-exec 9</dev/chuck_norise
-dd bs=1 count=3 <&9 2>/dev/null    # chu
-dd bs=1 count=5 <&9 2>/dev/null    # ck no
-dd bs=1 count=7 <&9 2>/dev/null    # rise!ch
-exec 9<&-
-```
+Run `make clean-module`, then drop your project in. Edit your `Makefile`
+to set `obj-m`, `<name>-y`, and `ccflags-y`. Rebuild.
 
-## What this example demonstrates
+## One caveat: no symlinks inside `module/`
 
-- A standard out-of-tree Linux kernel module project layout (`src/`, `include/`,
-  `Makefile`).
-- A `Makefile` that doubles as a Kbuild fragment and as a standalone wrapper —
-  the conventional shape for kernel modules. The lab's outer build invokes it
-  the Kbuild way; running `make` in this directory directly invokes the wrapper.
-- A module init that sleeps for `debug_delay_ms` (default 5000 ms, exposed as
-  a module parameter) before doing anything observable. The delay gives the
-  host time to attach GDB and set breakpoints before init runs.
-- A `LINUX_VERSION_CODE` shim for the 6.4 `class_create()` signature change,
-  as a real-world example of one of the things out-of-tree modules have to
-  carry.
+The lab stages your sources into `build/intermediate/<target>/<kernel>/`
+as a tree of absolute symlinks (`cp -as`) and then runs Kbuild from
+there. If `module/` contains its OWN symlinks, the staged copy ends up
+with symlinks pointing at the original symlinks — Kbuild will still find
+the files, but the DWARF prefix-map remap (which assumes source files
+live under `module/`) may not produce the paths your IDE expects. Keep
+`module/` symlink-free, or copy in real files for any external sources
+you depend on.

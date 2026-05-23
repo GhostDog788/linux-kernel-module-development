@@ -20,6 +20,12 @@
   ],
   "tasks": [
     {
+      "label": "Kernel: Check Target",
+      "type": "shell",
+      "command": "./scripts/00-check-target.sh ${input:kernelTarget} ${input:debugMethod}",
+      "problemMatcher": []
+    },
+    {
       "label": "Kernel: Provision Target",
       "type": "shell",
       "command": "./scripts/01-provision-target.sh ${input:kernelTarget} ${input:debugMethod}",
