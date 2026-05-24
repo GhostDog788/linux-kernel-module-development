@@ -29,11 +29,14 @@ static ssize_t chuck_read(struct file *file, char __user *buffer, size_t count,
 	return chuck_message_read(buffer, count, position);
 }
 
+/* .llseek deliberately unset — kernel installs default_llseek for char
+ * devices, which matches chuck_read's behavior (it respects *position).
+ * Don't reach for no_llseek; it was removed in 6.12 (commit 868941b14441).
+ */
 static const struct file_operations chuck_fops = {
 	.owner = THIS_MODULE,
 	.open = chuck_open,
 	.read = chuck_read,
-	.llseek = no_llseek,
 };
 
 static struct class *chuck_class_create(void)
