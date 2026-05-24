@@ -48,15 +48,15 @@
       "problemMatcher": []
     },
     {
-      "label": "Kernel: Deploy Debug",
+      "label": "Kernel: Deploy + Prep GDB",
       "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} ${input:debugMethod}",
+      "command": "./scripts/04-deploy-and-prep-gdb.sh ${input:kernelTarget} ${input:debugMethod}",
       "problemMatcher": []
     },
     {
       "label": "Kernel: GDB",
       "type": "shell",
-      "command": "./scripts/04-deploy-debug-vscode.sh ${input:kernelTarget} ${input:debugMethod} && gdb -tui ${workspaceFolder}/.gdb/current-vmlinux -x ${workspaceFolder}/.gdb/current-debug.gdb",
+      "command": "./scripts/04-deploy-and-prep-gdb.sh ${input:kernelTarget} ${input:debugMethod} && gdb -tui ${workspaceFolder}/.gdb/current-vmlinux -x ${workspaceFolder}/.gdb/current-debug.gdb",
       "presentation": {
         "echo": false,
         "reveal": "always",

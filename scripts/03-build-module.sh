@@ -43,4 +43,4 @@ mapfile -t kos < <(find "$artifact_dir" -maxdepth 1 -name '*.ko' -type f | sort)
 for ko in "${kos[@]}"; do
 	echo "built $ko"
 done
-echo "next: scripts/04-deploy-debug-vscode.sh $target <kgdb|qemu>"
+echo "next: scripts/04-deploy-and-prep-gdb.sh $target <kgdb|qemu>"

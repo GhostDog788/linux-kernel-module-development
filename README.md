@@ -48,8 +48,8 @@ $EDITOR lab.local.env                                       # TARGET_SSH_*, endp
 make use-example NAME=chuck_norise
 ./scripts/03-build-module.sh server          # or in VS Code: Ctrl+Shift+B ("Kernel: Build")
 
-# 4. deploy + load on the target
-./scripts/04-deploy-debug-vscode.sh server qemu
+# 4. deploy + load on the target, prep GDB init files
+./scripts/04-deploy-and-prep-gdb.sh server qemu
 
 # 5. open the repo in VS Code and press F5 ("Kernel: cppdbg")
 code .
@@ -75,7 +75,7 @@ scripts/01-provision-target.sh       target-side: headers, vmlinux dbg, kernel s
                                      (`--uninstall` to undo the GRUB args)
 scripts/02-setup-host-build.sh       dev-host: sync headers + vmlinux + source into .kernel-cache/
 scripts/03-build-module.sh           dev-host: build module/ against the synced headers
-scripts/04-deploy-debug-vscode.sh    dev-host: upload, insmod, write .gdb/<target>-<method>.gdb
+scripts/04-deploy-and-prep-gdb.sh    dev-host: upload, insmod, write .gdb/<target>-<method>.gdb (does NOT attach gdb)
 scripts/lib/common.sh                shared helpers (lab_ssh, lab_ssh_sudo, lab_rsync_from, ...)
 
 .kernel-cache/<target>/              synced build/source/vmlinux (gitignored)
