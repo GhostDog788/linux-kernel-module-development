@@ -1,62 +1,54 @@
+# Generic helper for reverting a VMware Workstation VM to a named snapshot
+# before each debug session, so each run starts from a known-clean state.
+#
+# This is optional and intended as a starting point. Wire it into your own
+# pre-debug routine if you find it useful.
+#
+# Example:
+#   .\restore-snapshot.ps1 -VmxPath 'C:\VMs\target\target.vmx' `
+#                          -Snapshot clean-debug `
+#                          -StartAfterRestore
+
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("desktop", "server")]
-    [string]$Target,
+    [string]$VmxPath,
+
+    [Parameter(Mandatory = $true)]
+    [string]$Snapshot,
+
+    [string]$VmrunPath = "C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe",
 
     [switch]$StartAfterRestore
 )
 
 $ErrorActionPreference = "Stop"
 
-$Vmrun = "C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe"
-
-$Targets = @{
-    desktop = @{
-        VmxPath = "C:\Users\dor\Documents\Virtual Machines\Ubuntu-Main\Ubuntu-Main.vmx"
-        Snapshot = "clean-debug"
-    }
-    server = @{
-        VmxPath = "C:\Users\dor\Documents\Virtual Machines\ubuntu-server\ubuntu-server.vmx"
-        Snapshot = "clean-debug"
-    }
+if (-not (Test-Path -LiteralPath $VmrunPath)) {
+    throw "vmrun.exe was not found at '$VmrunPath'"
 }
 
-if (-not (Test-Path -LiteralPath $Vmrun)) {
-    throw "vmrun.exe was not found at '$Vmrun'"
+if (-not (Test-Path -LiteralPath $VmxPath)) {
+    throw "VMX path does not exist: '$VmxPath'"
 }
 
-$Config = $Targets[$Target]
-if (-not $Config) {
-    throw "Unknown target '$Target'"
-}
-
-if ($Config.VmxPath -like "C:\Path\To\*") {
-    throw "Edit host/restore-snapshot.ps1 and set the real VMX path for '$Target'"
-}
-
-if (-not (Test-Path -LiteralPath $Config.VmxPath)) {
-    throw "VMX path does not exist: '$($Config.VmxPath)'"
-}
-
-Write-Host "Stopping $Target if it is running..."
-& $Vmrun -T ws stop $Config.VmxPath soft
+Write-Host "Stopping VM if it is running..."
+& $VmrunPath -T ws stop $VmxPath soft
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Soft stop failed or VM was not running; continuing to snapshot revert."
 }
 
-Write-Host "Reverting $Target to snapshot '$($Config.Snapshot)'..."
-& $Vmrun -T ws revertToSnapshot $Config.VmxPath $Config.Snapshot
+Write-Host "Reverting VM to snapshot '$Snapshot'..."
+& $VmrunPath -T ws revertToSnapshot $VmxPath $Snapshot
 if ($LASTEXITCODE -ne 0) {
     throw "Snapshot revert failed with exit code $LASTEXITCODE"
 }
 
 if ($StartAfterRestore) {
-    Write-Host "Starting $Target..."
-    & $Vmrun -T ws start $Config.VmxPath
+    Write-Host "Starting VM..."
+    & $VmrunPath -T ws start $VmxPath
     if ($LASTEXITCODE -ne 0) {
         throw "VM start failed with exit code $LASTEXITCODE"
     }
 }
 
-Write-Host "Snapshot restore complete for $Target."
-
+Write-Host "Snapshot restore complete."
