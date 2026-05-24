@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Build module/ against the synced headers for <target>.
 #
-# Driven by the top-level Makefile, which stages module/ into
+# Delegates to the top-level Makefile, which stages module/ into
 # build/intermediate/<target>/<kernel>/ and runs Kbuild from there with
-# -ffile-prefix-map injected via KCFLAGS. Result is one .ko under
-# build/artifacts/<target>/<kernel>/. The module name is whatever the user's
-# obj-m declares; the lab does not need to know it.
+# -ffile-prefix-map injected via KCFLAGS. Result: one .ko under
+# build/artifacts/<target>/<kernel>/.
 set -euo pipefail
 
 target="${1:-}"

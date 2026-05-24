@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Sync the target's kernel build tree to the host so an out-of-tree module
-# can be cross-built against the target's exact kernel without copying the
-# whole source tree per build.
+# can be cross-built against the target's exact kernel.
 #
-# Result: .kernel-cache/<target>/ populated with:
-#   build/                  -> symlink into the synced linux-headers tree
-#   source/                 -> symlink into the synced linux-source tree (if --debug-symbols was used in 01)
+# Populates .kernel-cache/<target>/ with:
+#   build/                  -> synced linux-headers tree
+#   source/                 -> synced linux-source tree (if --debug-symbols was used in 01)
 #   vmlinux                 -> debug-symbol vmlinux from the target (if available)
-#   kernel.release          -> running kernel release (e.g. 6.8.0-117-generic)
-#   remote.build.path       -> where headers came from on the target
-#   remote.header.paths     -> list of all paths synced from /usr/src/
+#   kernel.release          -> running kernel release
+#   remote.{build,header}.* -> bookkeeping
 # Also updates .kernel-cache/current -> <target> so plain `make` and the
 # IntelliSense config track the most recently synced target.
 set -euo pipefail
@@ -47,17 +45,8 @@ apt_get() {
 echo "[1/5] installing host build prerequisites"
 apt_get update
 apt_get install -y \
-	bc \
-	bison \
-	build-essential \
-	dwarves \
-	flex \
-	gdb \
-	libelf-dev \
-	libssl-dev \
-	openssh-client \
-	rsync \
-	sshpass
+	bc bison build-essential dwarves flex gdb \
+	libelf-dev libssl-dev openssh-client rsync sshpass
 
 # --- Discover the target's kernel + header layout -------------------------
 
@@ -99,10 +88,9 @@ done
 REMOTE
 )
 
-# Kernel source is discovered separately: it can be a tarball (a single file
-# at /usr/src/linux-source-X.tar.bz2) OR a directory (possibly containing
-# the tarball inside it, on some Ubuntu releases). One round-trip classifies
-# each path as file|dir so the sync loop stays trivial.
+# Kernel source is found separately: it can be a tarball-file or a dir
+# (sometimes with the tarball inside it). Classify each path as file|dir so
+# the sync loop below stays trivial.
 mapfile -t remote_source_entries < <(lab_ssh "bash -s" <<'REMOTE'
 set -euo pipefail
 shopt -s nullglob
@@ -123,20 +111,16 @@ REMOTE
 # --- Sync ----------------------------------------------------------------
 
 sync_header_dir() {
-	local remote_dir="$1"
-	local dest
+	local remote_dir="$1" dest
 	dest="$usr_src_dir/$(basename "$remote_dir")"
 	echo "       $remote_dir -> ${dest#"$repo_root"/}"
-	# Preserve symlinks inside Ubuntu's kernel header trees. Some optional
-	# symlinks (e.g. rust support) may be dangling and are harmless for
-	# external C module builds.
+	# Preserve symlinks inside Ubuntu's header trees (e.g. dangling rust
+	# links — harmless for external C builds).
 	lab_rsync_from "$remote_dir/" "$dest/" --delete
 }
 
 sync_source_path() {
-	local remote_path="$1"
-	local kind="$2"
-	local dest
+	local remote_path="$1" kind="$2" dest
 	dest="$usr_src_dir/$(basename "$remote_path")"
 	echo "       $remote_path -> ${dest#"$repo_root"/}"
 	if [[ "$kind" == "dir" ]]; then
@@ -147,10 +131,8 @@ sync_source_path() {
 }
 
 echo "[3/5] syncing kernel headers and source"
-# Dedup the discovered header paths; the discovery on the target can
-# legitimately list the same canonical path twice (e.g. when
-# /lib/modules/$kernel/source and /usr/src/linux-headers-$base resolve to
-# the same dir via symlink chains).
+# Dedup discovered paths — two map entries can canonicalize to the same
+# dir via symlink chains.
 printf '%s\n' "${remote_header_dirs[@]}" | awk 'NF && !seen[$0]++' |
 while IFS= read -r remote_dir; do
 	sync_header_dir "$remote_dir"
@@ -170,34 +152,30 @@ ln -s "usr-src/$build_name" "$build_dir"
 
 echo "[4/5] checking vmlinux debug image"
 if lab_ssh_sudo "test -r '$remote_vmlinux'"; then
-	# Use rsync over sudo: skips when unchanged, restartable, checksummed.
-	# Without this the cat-based fetch would silently corrupt vmlinux any
-	# time sudo printed anything unexpected to stdout or the SSH connection
-	# dropped mid-transfer (the file is ~415MB so the window is non-trivial).
+	# rsync-over-sudo: skips unchanged, restartable, checksummed. Replaces
+	# an earlier cat-over-ssh approach that silently corrupted vmlinux on
+	# any sudo banner or connection drop (file is ~415MB).
 	echo "       rsync $remote_vmlinux -> ${cache_dir#"$repo_root"/}/vmlinux"
 	lab_rsync_from "$remote_vmlinux" "$cache_dir/vmlinux" --rsync-path='sudo rsync'
 else
 	rm -f "$cache_dir/vmlinux"
 	echo "       no vmlinux on target ($remote_vmlinux is missing)"
 	echo "       module debugging will work; kernel source debugging will not"
-	echo "       to enable, run: scripts/01-provision-target.sh $target <method> --debug-symbols"
+	echo "       to enable: scripts/01-provision-target.sh $target <method> --debug-symbols"
 fi
 
 # --- Kernel source resolution --------------------------------------------
 #
-# Find a usable kernel-source root under usr-src/. Ubuntu has shipped three
-# layouts over time:
+# Ubuntu has shipped three linux-source layouts:
 #   1. /usr/src/linux-source-X.tar.bz2          (tarball, no enclosing dir)
-#   2. /usr/src/linux-source-X/<source files>   (pre-extracted, files at top)
-#   3. /usr/src/linux-source-X/linux-source-X/  (pre-extracted, nested one deep)
-# Layout 1 also occurs nested as /usr/src/linux-source-X/linux-source-X.tar.bz2.
+#   2. /usr/src/linux-source-X/<source files>   (extracted, files at top)
+#   3. /usr/src/linux-source-X/linux-source-X/  (extracted, nested one deep)
+# Plus the variant where the tarball lives inside the same-named dir.
 #
-# Strategy: look for a Makefile + init/main.c (the kernel's top-level
-# markers) at depth ≤ 3 under usr-src/. If found, symlink directly to it;
-# otherwise look for a tarball and extract on the host into source-tree/.
-# Extraction on the host (not the target) avoids a sudo+tar dependency on
-# the target for what's purely a host-side debug resource, and makes the
-# step self-healing: re-running 02 fixes partial/broken trees.
+# Strategy: look for a Makefile + init/main.c (the kernel-source markers)
+# at depth ≤ 3 under usr-src/. If found, symlink to it. Otherwise extract
+# a tarball into source-tree/ on the host (self-healing on rerun, and
+# avoids needing tar on the target).
 
 echo "[5/5] resolving kernel source for step-into-kernel"
 source_link="$cache_dir/source"
@@ -208,17 +186,14 @@ is_kernel_source_root() {
 	[[ -f "$1/Makefile" && -d "$1/init" && -f "$1/init/main.c" ]]
 }
 
-# Pick the source dir matching the live kernel's major.minor.patch when
-# possible (handles the case where multiple linux-source-X packages are
-# installed on the target). Fall back to the highest-versioned root.
+# Prefer the linux-source-X dir whose X matches the live kernel; fall
+# back to the highest version installed.
 short_kver="$(printf '%s' "$kernel" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
 found_root=""
 matching_root=""
 while IFS= read -r mf; do
 	candidate="$(dirname "$mf")"
 	if is_kernel_source_root "$candidate"; then
-		# `sort -V` below means "first match" is also the highest version;
-		# remember the first hit, then prefer a kver-matching one if seen.
 		[[ -z "$found_root" ]] && found_root="$candidate"
 		if [[ -n "$short_kver" && "$candidate" == *"linux-source-$short_kver"* ]]; then
 			matching_root="$candidate"
@@ -252,7 +227,7 @@ else
 	else
 		rm -rf "$source_tree"
 		echo "       no kernel source on target; kernel step-into will show disassembly only"
-		echo "       to enable, run: scripts/01-provision-target.sh $target <method> --debug-symbols"
+		echo "       to enable: scripts/01-provision-target.sh $target <method> --debug-symbols"
 	fi
 fi
 

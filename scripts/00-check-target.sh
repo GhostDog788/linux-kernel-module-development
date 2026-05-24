@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# Non-mutating health check for a target. Run this before scripts/01 to
-# catch configuration mistakes before any state on the target changes.
+# Non-mutating health check for a target. Run before scripts/01 to catch
+# configuration mistakes before any state on the target changes.
 #
-# Reports, one line each:
-#   ssh                  is the target reachable over ssh?
-#   sudo                 does the configured (or fallback) sudo work?
-#   os                   distro and codename (must be ubuntu for now)
-#   kernel               running kernel release
-#   headers              /lib/modules/$kernel/build present?
-#   vmlinux              debug-symbol vmlinux available?
-#   kernel-source        linux-source-* package extracted?
-#   debug endpoint       TCP port for the picked debug method reachable from the dev host?
-#
-# A "debug method" argument is optional; if omitted, both kgdb and qemu
-# endpoints are checked when configured.
+# Reports ssh / sudo / os / kernel / headers / vmlinux / kernel-source /
+# debug endpoint. The debug-method arg is optional — both kgdb and qemu
+# endpoints are checked when omitted.
 set -euo pipefail
 
 usage() {
@@ -35,7 +26,7 @@ env_file="$(lab_env_file "$repo_root")"
 source "$env_file"
 lab_load_target "$target"
 
-# Colored OK / FAIL / WARN, falling back to plain text when stdout isn't a TTY.
+# Colored OK / WARN / FAIL on a TTY; plain text when piped.
 if [[ -t 1 ]]; then
 	GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'; RESET='\033[0m'
 else
