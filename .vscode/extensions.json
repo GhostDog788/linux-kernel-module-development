@@ -1,6 +1,7 @@
 {
   "recommendations": [
     "ms-vscode.cpptools",
-    "webfreak.debug"
+    "webfreak.debug",
+    "editorconfig.editorconfig"
   ]
 }

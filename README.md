@@ -46,7 +46,7 @@ $EDITOR lab.local.env                                       # TARGET_SSH_*, endp
 
 # 3. try the example (or skip and drop your own module under module/)
 make use-example NAME=chuck_norise
-./scripts/03-build-module.sh server
+./scripts/03-build-module.sh server          # or in VS Code: Ctrl+Shift+B ("Kernel: Build")
 
 # 4. deploy + load on the target
 ./scripts/04-deploy-debug-vscode.sh server qemu
@@ -58,8 +58,9 @@ code .
 Set a breakpoint in `module/src/hello.c` and one in `vfs_read` — both
 bind. You're stepping through kernel code from your module.
 
-After the one-time `01 + 02`, the inner loop is **03 → 04 → F5** (or
-just F5 — the launch's pre-task runs 04, and 03 if needed).
+**Inner loop in VS Code:** `Ctrl+Shift+B` runs the build (script 03);
+`F5` runs deploy + attach (script 04 as the launch's pre-task, then GDB).
+You don't need a terminal for either after the one-time `01 + 02`.
 
 ---
 
@@ -85,8 +86,16 @@ host/                                optional VMware-on-Windows helpers
 lab.example.env -> lab.local.env     per-machine config (gitignored copy)
 ```
 
-Useful `make` targets: `make use-example NAME=<name>`, `make clean-module`,
-`make help`.
+Top-level `Makefile` exposes a few non-build targets too:
+`make use-example NAME=<name>` (copy `examples/<name>/` into `module/`),
+`make clean-module` (reset `module/` to just its placeholder README),
+`make help` (full var/target listing).
+
+The numbered scripts are designed to be run in order. After the one-time
+01 + 02 against a target, the inner loop is **build → deploy → debug**:
+script 03 (or `Ctrl+Shift+B`), then F5 — which runs 04 as the launch's
+pre-task and then attaches GDB. F5 does *not* rebuild; if you edited
+sources, build again first.
 
 ---
 
