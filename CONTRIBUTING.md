@@ -9,7 +9,7 @@ Linux kernel modules. Lab tooling lives in `Makefile`, `scripts/`,
 `.vscode/`, `host/`. The example under `examples/chuck_norise/`
 demonstrates the workflow end-to-end.
 
-**Yes:**
+**PRs that belong here:**
 
 - Bugs in the lab tooling: broken scripts, wrong assumptions, scripts
   that fail on re-run, unclear errors.
@@ -19,7 +19,7 @@ demonstrates the workflow end-to-end.
 - Docs fixes.
 - Quality-of-life: better errors, idempotent re-runs, faster sync.
 
-**No:**
+**PRs that do not belong here**
 
 - Changes to `module/` (user's slot; stays as just a placeholder README).
 - New examples under `examples/` (one focused example beats many).
