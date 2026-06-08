@@ -13,7 +13,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/common.sh"
 validate_target "$target" "usage: $0 <target>"
 
-cache_dir="$repo_root/.kernel-cache/$target"
+cache_dir="$repo_root/kernel-cache/$target"
 kernel_file="$cache_dir/kernel.release"
 kdir="$cache_dir/build"
 

@@ -1,5 +1,4 @@
 {
-  "C_Cpp.default.configurationProvider": "",
   "C_Cpp.default.configurationName": "Linux kernel module - current",
   "C_Cpp.errorSquiggles": "enabled",
   "files.associations": {
@@ -8,7 +7,6 @@
     "Kbuild": "makefile"
   },
   "files.exclude": {
-    ".kernel-cache": true,
     ".gdb": true,
     "build": true
   }

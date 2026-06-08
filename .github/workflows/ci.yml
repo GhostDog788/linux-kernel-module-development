@@ -72,7 +72,7 @@ jobs:
 
       - name: build via top-level Makefile (default target)
         # KDIR defaults to /lib/modules/$(uname -r)/build when there's no
-        # .kernel-cache/current, so this exercises the full prepare-build +
+        # kernel-cache/current, so this exercises the full prepare-build +
         # KCFLAGS pipeline against a real (the runner's) kernel.
         run: make modules
 

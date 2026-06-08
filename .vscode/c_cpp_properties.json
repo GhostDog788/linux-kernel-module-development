@@ -16,29 +16,30 @@
       ],
       "includePath": [
         "${workspaceFolder}/module/**",
-        "${workspaceFolder}/.kernel-cache/current/build/include",
-        "${workspaceFolder}/.kernel-cache/current/build/include/uapi",
-        "${workspaceFolder}/.kernel-cache/current/build/include/generated",
-        "${workspaceFolder}/.kernel-cache/current/build/include/generated/uapi",
-        "${workspaceFolder}/.kernel-cache/current/build/ubuntu/include",
-        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include",
-        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/uapi",
-        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/generated",
-        "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include/generated/uapi"
+        "${workspaceFolder}/kernel-cache/current/build/include",
+        "${workspaceFolder}/kernel-cache/current/build/include/uapi",
+        "${workspaceFolder}/kernel-cache/current/build/include/generated",
+        "${workspaceFolder}/kernel-cache/current/build/include/generated/uapi",
+        "${workspaceFolder}/kernel-cache/current/build/ubuntu/include",
+        "${workspaceFolder}/kernel-cache/current/build/arch/x86/include",
+        "${workspaceFolder}/kernel-cache/current/build/arch/x86/include/uapi",
+        "${workspaceFolder}/kernel-cache/current/build/arch/x86/include/generated",
+        "${workspaceFolder}/kernel-cache/current/build/arch/x86/include/generated/uapi"
       ],
       "browse": {
         "path": [
           "${workspaceFolder}/module",
-          "${workspaceFolder}/.kernel-cache/current/build/ubuntu/include",
-          "${workspaceFolder}/.kernel-cache/current/build/include",
-          "${workspaceFolder}/.kernel-cache/current/build/arch/x86/include"
+          "${workspaceFolder}/kernel-cache/current/source",
+          "${workspaceFolder}/kernel-cache/current/build/ubuntu/include",
+          "${workspaceFolder}/kernel-cache/current/build/include",
+          "${workspaceFolder}/kernel-cache/current/build/arch/x86/include"
         ],
-        "limitSymbolsToIncludedHeaders": true
+        "limitSymbolsToIncludedHeaders": false
       },
       "forcedInclude": [
-        "${workspaceFolder}/.kernel-cache/current/build/include/linux/compiler-version.h",
-        "${workspaceFolder}/.kernel-cache/current/build/include/linux/kconfig.h",
-        "${workspaceFolder}/.kernel-cache/current/build/include/linux/compiler_types.h"
+        "${workspaceFolder}/kernel-cache/current/build/include/linux/compiler-version.h",
+        "${workspaceFolder}/kernel-cache/current/build/include/linux/kconfig.h",
+        "${workspaceFolder}/kernel-cache/current/build/include/linux/compiler_types.h"
       ]
     }
   ]

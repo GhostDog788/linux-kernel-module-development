@@ -2,13 +2,13 @@
 # Sync the target's kernel build tree to the host so an out-of-tree module
 # can be cross-built against the target's exact kernel.
 #
-# Populates .kernel-cache/<target>/ with:
+# Populates kernel-cache/<target>/ with:
 #   build/                  -> synced linux-headers tree
 #   source/                 -> synced linux-source tree (if --debug-symbols was used in 01)
 #   vmlinux                 -> debug-symbol vmlinux from the target (if available)
 #   kernel.release          -> running kernel release
 #   remote.{build,header}.* -> bookkeeping
-# Also updates .kernel-cache/current -> <target> so plain `make` and the
+# Also updates kernel-cache/current -> <target> so plain `make` and the
 # IntelliSense config track the most recently synced target.
 set -euo pipefail
 
@@ -55,7 +55,7 @@ lab_check_connection
 kernel="$(lab_ssh 'uname -r')"
 echo "       target $target is running $kernel"
 
-cache_dir="$repo_root/.kernel-cache/$target"
+cache_dir="$repo_root/kernel-cache/$target"
 usr_src_dir="$cache_dir/usr-src"
 build_dir="$cache_dir/build"
 remote_vmlinux="/usr/lib/debug/boot/vmlinux-$kernel"
@@ -236,7 +236,7 @@ fi
 printf '%s\n' "$kernel" > "$cache_dir/kernel.release"
 printf '%s\n' "$build_real" > "$cache_dir/remote.build.path"
 printf '%s\n' "${remote_header_dirs[@]}" > "$cache_dir/remote.header.paths"
-ln -sfn "$target" "$repo_root/.kernel-cache/current"
+ln -sfn "$target" "$repo_root/kernel-cache/current"
 
 echo
 echo "synced $target kernel $kernel"
