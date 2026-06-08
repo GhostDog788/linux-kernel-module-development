@@ -1,7 +1,7 @@
 # Top-level wrapper for the user's module under module/.
 #
 # Builds out-of-tree against a target-specific kernel header tree under
-# .kernel-cache/<target>/. Sources are staged into
+# kernel-cache/<target>/. Sources are staged into
 # build/intermediate/<target>/<kernel>/ before Kbuild runs from there,
 # and `-ffile-prefix-map=$(INTERMEDIATE_DIR)=$(MODULE_DIR)` is injected
 # via KCFLAGS so DWARF paths and `__FILE__` resolve back to module/ —
@@ -12,7 +12,7 @@
 # with no knowledge of the staging.
 
 HOST_KERNEL    := $(shell uname -r)
-CURRENT_CACHE  := $(CURDIR)/.kernel-cache/current
+CURRENT_CACHE  := $(CURDIR)/kernel-cache/current
 CURRENT_TARGET := $(shell if [ -e "$(CURRENT_CACHE)" ]; then basename "$$(readlink -f "$(CURRENT_CACHE)")"; else printf local; fi)
 CURRENT_KERNEL := $(shell if [ -f "$(CURRENT_CACHE)/kernel.release" ]; then cat "$(CURRENT_CACHE)/kernel.release"; else printf '$(HOST_KERNEL)'; fi)
 
@@ -45,7 +45,7 @@ help:
 	@echo "  use-example NAME=chuck_norise    copy an example into module/"
 	@echo "  clean-module                     reset module/ to just README.md"
 	@echo ""
-	@echo "Vars (auto-resolved when .kernel-cache/current points at a target):"
+	@echo "Vars (auto-resolved when kernel-cache/current points at a target):"
 	@echo "  MODULE_DIR        $(MODULE_DIR)"
 	@echo "  KDIR              $(KDIR)"
 	@echo "  BUILD_ID          $(BUILD_ID)"

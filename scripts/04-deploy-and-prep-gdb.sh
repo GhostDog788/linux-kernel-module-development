@@ -41,7 +41,7 @@ insmod_wait_secs="${INSMOD_WAIT_SECS:-30}"
 
 # --- Locate artifact + vmlinux, verify target is on the cached kernel ----
 
-cache_dir="$repo_root/.kernel-cache/$target"
+cache_dir="$repo_root/kernel-cache/$target"
 kernel_file="$cache_dir/kernel.release"
 vmlinux="$cache_dir/vmlinux"
 
@@ -284,7 +284,7 @@ grep -vE '^(target remote |set mi-async |set target-async |set tcp connect-timeo
 
 ln -sfn "$target-$debug_method.gdb" "$gdb_dir/current-debug.gdb"
 ln -sfn "$target-$debug_method-attached.gdb" "$gdb_dir/current-debug-attached.gdb"
-ln -sfn "../.kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
+ln -sfn "../kernel-cache/$target/vmlinux" "$gdb_dir/current-vmlinux"
 
 echo
 echo "ready. GDB endpoint: $debug_endpoint"
