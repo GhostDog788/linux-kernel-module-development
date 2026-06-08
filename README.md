@@ -41,7 +41,7 @@ $EDITOR lab.local.env                                       # TARGET_SSH_*, endp
 ./scripts/01-provision-target.sh server qemu --debug-symbols
 # ...reboot the target VM so new GRUB args take effect...
 
-# 2. host setup: sync everything to .kernel-cache/server/ (one-time)
+# 2. host setup: sync everything to kernel-cache/server/ (one-time)
 ./scripts/02-setup-host-build.sh server
 
 # 3. try the example (or skip and drop your own module under module/)
@@ -73,12 +73,12 @@ examples/chuck_norise/               worked example; `make use-example` copies i
 scripts/00-check-target.sh           preflight: ssh / sudo / headers / vmlinux / endpoint
 scripts/01-provision-target.sh       target-side: headers, vmlinux dbg, kernel source, GRUB args
                                      (`--uninstall` to undo the GRUB args)
-scripts/02-setup-host-build.sh       dev-host: sync headers + vmlinux + source into .kernel-cache/
+scripts/02-setup-host-build.sh       dev-host: sync headers + vmlinux + source into kernel-cache/
 scripts/03-build-module.sh           dev-host: build module/ against the synced headers
 scripts/04-deploy-and-prep-gdb.sh    dev-host: upload, insmod, write .gdb/<target>-<method>.gdb (does NOT attach gdb)
 scripts/lib/common.sh                shared helpers (lab_ssh, lab_ssh_sudo, lab_rsync_from, ...)
 
-.kernel-cache/<target>/              synced build/source/vmlinux (gitignored)
+kernel-cache/<target>/              synced build/source/vmlinux (gitignored)
 build/                               per-target intermediate + final .ko (gitignored)
 .gdb/                                generated GDB init files (gitignored, regenerated each F5)
 

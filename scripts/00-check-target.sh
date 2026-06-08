@@ -75,7 +75,7 @@ esac
 live_kernel="$(lab_ssh 'uname -r' 2>/dev/null || echo unknown)"
 ok "kernel: $live_kernel"
 
-cache_dir="$repo_root/.kernel-cache/$target"
+cache_dir="$repo_root/kernel-cache/$target"
 cached_kernel="$(cat "$cache_dir/kernel.release" 2>/dev/null || echo)"
 if [[ -n "$cached_kernel" && "$cached_kernel" != "$live_kernel" ]]; then
 	warn "cached kernel ($cached_kernel) differs from live; re-run scripts/02-setup-host-build.sh $target"
